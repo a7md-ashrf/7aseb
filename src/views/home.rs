@@ -5,8 +5,10 @@ use crate::components::{Hero, Echo, Sidebar};
 #[component]
 pub fn Home() -> Element {
     rsx! {
-        Sidebar {}
-        Hero {}
-        Echo {}
+        div { class: "h-5",
+            Sidebar {}
+            Hero {}
+            Echo {}
+        }
     }
 }
