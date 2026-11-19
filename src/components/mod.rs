@@ -7,3 +7,7 @@ pub use hero::Hero;
 
 mod echo;
 pub use echo::Echo;
+
+
+mod sidebar;
+pub use sidebar::Sidebar;
