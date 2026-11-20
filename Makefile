@@ -11,6 +11,9 @@ install: ## Install the Dioxus CLI
 run: ## Run the desktop app with hot reload
 	dx serve --platform desktop
 
+clean:
+	rm -rf target
+
 web: ## Run the web app with hot reload
 	dx serve --platform web
 

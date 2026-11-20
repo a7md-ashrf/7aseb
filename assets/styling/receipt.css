@@ -1,0 +1,86 @@
+/* ==========================================================================
+   7aseb — thermal receipt (80 mm)
+   The screen preview lives in main.css; this file owns paper size and print.
+   ========================================================================== */
+
+.receipt {
+  width: 80mm;
+  max-width: 100%;
+  background: #fff;
+  color: #000;
+}
+
+.receipt-print-area {
+  width: 80mm;
+  margin: 0 auto;
+}
+
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 0;
+  }
+
+  html,
+  body {
+    width: 80mm;
+    min-height: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .receipt-print-area,
+  .receipt-print-area * {
+    visibility: visible !important;
+  }
+
+  .receipt-print-area {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    width: 80mm;
+    margin: 0;
+    padding: 4mm 3mm;
+    box-shadow: none;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+    color: #000;
+    font-size: 10pt;
+  }
+
+  .receipt-print-area .receipt-store h2 {
+    font-size: 13pt;
+  }
+
+  .receipt-print-area .receipt-grand {
+    font-size: 12pt;
+  }
+
+  .receipt-print-area .receipt-table {
+    font-size: 9pt;
+  }
+
+  .receipt-print-area .receipt-table th,
+  .receipt-print-area .receipt-table td {
+    padding: 1.5mm 0.5mm;
+  }
+
+  .receipt-print-area a {
+    color: #000;
+    text-decoration: none;
+  }
+
+  .no-print,
+  .modal-head,
+  .modal-footer,
+  .toast-host,
+  .lock-overlay {
+    display: none !important;
+  }
+}

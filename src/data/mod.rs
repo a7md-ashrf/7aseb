@@ -1,0 +1,11 @@
+pub mod audit;
+pub mod categories;
+pub mod db;
+pub mod products;
+pub mod receipts;
+pub mod returns;
+pub mod sales;
+pub mod settings;
+pub mod shifts;
+pub mod stock;
+pub mod users;

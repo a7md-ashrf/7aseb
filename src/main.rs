@@ -1,67 +1,75 @@
-// The dioxus prelude contains a ton of common items used in dioxus apps. It's a good idea to import wherever you
-// need dioxus
-use dioxus::prelude::*;
-
-
-use views::{Blog, Home, Navbar};
-
-/// Define a components module that contains all shared components for our app.
+mod app;
 mod components;
-/// Define a views module that contains the UI for all Layouts and Routes for our app.
+mod data;
+mod domain;
+mod i18n;
+mod platform;
+mod routes;
+mod services;
 mod views;
 
-/// The Route enum is used to define the structure of internal routes in our app. All route enums need to derive
-/// the [`Routable`] trait, which provides the necessary methods for the router to work.
-/// 
-/// Each variant represents a different URL pattern that can be matched by the router. If that pattern is matched,
-/// the components for that route will be rendered.
-#[derive(Debug, Clone, Routable, PartialEq)]
-#[rustfmt::skip]
-enum Route {
-    // The layout attribute defines a wrapper for all routes under the layout. Layouts are great for wrapping
-    // many routes with a common UI like a navbar.
-    #[layout(Navbar)]
-        // The route attribute defines the URL pattern that a specific route matches. If that pattern matches the URL,
-        // the component for that route will be rendered. The component name that is rendered defaults to the variant name.
-        #[route("/")]
-        Home {},
-        // The route attribute can include dynamic parameters that implement [`std::str::FromStr`] and [`std::fmt::Display`] with the `:` syntax.
-        // In this case, id will match any integer like `/blog/123` or `/blog/-456`.
-        #[route("/blog/:id")]
-        // Fields of the route variant will be passed to the component as props. In this case, the blog component must accept
-        // an `id` prop of type `i32`.
-        Blog { id: i32 },
-}
+use dioxus::prelude::*;
 
-// We can import assets in dioxus with the `asset!` macro. This macro takes a path to an asset relative to the crate root.
-// The macro returns an `Asset` type that will display as the path to the asset in the browser or a local path in desktop bundles.
+use app::AppState;
+use routes::Route;
+
 const FAVICON: Asset = asset!("/assets/favicon.ico");
-// The asset macro also minifies some assets like CSS and JS to make bundled smaller
+const THEME_CSS: Asset = asset!("/assets/styling/theme.css");
 const MAIN_CSS: Asset = asset!("/assets/styling/main.css");
-const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
+const RECEIPT_CSS: Asset = asset!("/assets/styling/receipt.css");
 
 fn main() {
-    // The `launch` function is the main entry point for a dioxus app. It takes a component and renders it with the platform feature
-    // you have enabled
-    dioxus::launch(App);
+    match services::init_global() {
+        Ok(_) => launch_desktop(),
+        Err(error) => {
+            let message = format!(
+                "تعذر تشغيل حاسب:\n{}\n\n{}",
+                crate::i18n::t(crate::i18n::Language::Ar, &error.key),
+                error.detail.unwrap_or_default()
+            );
+            eprintln!("{message}");
+            let _ = rfd::MessageDialog::new()
+                .set_title("حاسب — 7aseb")
+                .set_description(&message)
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+        }
+    }
 }
 
-/// App is the main component of our app. Components are the building blocks of dioxus apps. Each component is a function
-/// that takes some props and returns an Element. In this case, App takes no props because it is the root of our app.
-/// 
-/// Components should be annotated with `#[component]` to support props, better error messages, and autocomplete
+fn launch_desktop() {
+    use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
+
+    let window = WindowBuilder::new()
+        .with_title("حاسب — 7aseb")
+        .with_inner_size(LogicalSize::new(1360.0, 860.0))
+        .with_min_inner_size(LogicalSize::new(1024.0, 700.0));
+    let config = Config::new().with_window(window);
+    dioxus::LaunchBuilder::desktop()
+        .with_cfg(config)
+        .launch(App);
+}
+
 #[component]
 fn App() -> Element {
-    // The `rsx!` macro lets us define HTML inside of rust. It expands to an Element with all of our HTML inside.
+    use_context_provider(AppState::new);
+    let mut state = use_context::<AppState>();
+    let lang = state.lang();
+    let dir = lang.direction();
     rsx! {
-        // In addition to element and text (which we will see later), rsx can contain other components. In this case,
-        // we are using the `document::Link` component to add a link to our favicon and main CSS file into the head of our app.
+        document::Title { "حاسب — 7aseb" }
         document::Link { rel: "icon", href: FAVICON }
-        document::Link { rel: "stylesheet", href: MAIN_CSS }
-        document::Link { rel: "stylesheet", href: TAILWIND_CSS }
-
-        // The router component renders the route enum we defined above. It will handle synchronization of the URL and render
-        // the layouts and components for the active route.
-        Router::<Route> {}
+        document::Stylesheet { href: THEME_CSS }
+        document::Stylesheet { href: MAIN_CSS }
+        document::Stylesheet { href: RECEIPT_CSS }
+        div {
+            class: "app-root",
+            dir: "{dir}",
+            lang: lang.code(),
+            onpointerdown: move |_| state.touch(),
+            onkeydown: move |_| state.touch(),
+            Router::<Route> {}
+            components::ui::ToastHost {}
+        }
     }
 }

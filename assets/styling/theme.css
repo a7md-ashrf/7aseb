@@ -1,0 +1,46 @@
+/* 7aseb design tokens — brand palette from assets/7-logo.png */
+:root {
+  color-scheme: light;
+
+  --brand-950: #010a3d;
+  --brand-900: #040e4c;
+  --brand-800: #0d1962;
+  --brand-700: #223088;
+  --brand-600: #4c5ac8;
+  --brand-500: #7d8bf8;
+  --brand-400: #95a2fa;
+  --brand-300: #b5bffa;
+  --brand-200: #c9d1fb;
+  --brand-100: #e8ecfc;
+
+  --app-bg: #f6f7fd;
+  --surface: #ffffff;
+  --text: #0b1020;
+  --muted: #5b6280;
+  --border: #dde3f5;
+  --success: #0f9f6e;
+  --warning: #d97706;
+  --danger: #d92d20;
+  --info: #4c5ac8;
+  --focus: #7d8bf8;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --shadow-card: 0 10px 30px rgba(1, 10, 61, 0.06);
+
+  --font-sans: "Cairo", "Noto Sans Arabic", "Segoe UI", Tahoma, sans-serif;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --z-sidebar: 20;
+  --z-modal: 100;
+  --z-toast: 200;
+  --z-lock: 300;
+}

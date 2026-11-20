@@ -1,0 +1,621 @@
+use dioxus::prelude::*;
+use dioxus::router::Navigator;
+
+use crate::app::AppState;
+use crate::components::ui::{FieldError, Modal};
+use crate::domain::errors::AppError;
+use crate::domain::money::parse_amount;
+use crate::domain::shift::Shift;
+use crate::i18n::{t, Language};
+use crate::routes::Route;
+use crate::services::{auth, services};
+
+#[component]
+pub fn SetupForm() -> Element {
+    let mut state = use_context::<AppState>();
+    let navigator = use_navigator();
+    let lang = state.lang();
+    let tr = move |key: &str| t(lang, key);
+    let mut username = use_signal(String::new);
+    let mut display_name = use_signal(String::new);
+    let mut password = use_signal(String::new);
+    let mut confirm = use_signal(String::new);
+    let mut with_recovery = use_signal(|| true);
+    let mut error = use_signal(|| Option::<String>::None);
+    let mut recovery_code = use_signal(|| Option::<String>::None);
+    let mut show_password = use_signal(|| false);
+    let already_setup = *state.has_users.read();
+
+    if already_setup && recovery_code.read().is_none() {
+        return rsx! {
+            div { class: "auth-card",
+                h2 { "{tr(\"setup\")}" }
+                p { class: "muted", "{tr(\"error.setup_completed\")}" }
+                button {
+                    class: "btn btn-primary btn-block",
+                    r#type: "button",
+                    onclick: move |_| { navigator.push(Route::Login {}); },
+                    "{tr(\"login_button\")}"
+                }
+            }
+        };
+    }
+
+    if let Some(code) = recovery_code.read().clone() {
+        return rsx! {
+            RecoveryCodeCard {
+                code,
+                on_continue: move |_| {
+                    state.has_users.set(true);
+                    navigator.push(Route::Login {});
+                }
+            }
+        };
+    }
+
+    let mut submit = move |_| {
+        error.set(None);
+        let services = services();
+        let result = auth::setup_admin(
+            &services.db,
+            services.hasher.as_ref(),
+            &username.read(),
+            &display_name.read(),
+            &password.read(),
+            &confirm.read(),
+            *with_recovery.read(),
+        );
+        match result {
+            Ok(setup) => {
+                state.has_users.set(true);
+                state.reload_settings();
+                state.ok("setup_completed");
+                match setup.recovery_code {
+                    Some(code) => recovery_code.set(Some(code)),
+                    None => {
+                        navigator.push(Route::Login {});
+                    }
+                }
+            }
+            Err(failure) => error.set(Some(tr(&failure.key).to_string())),
+        }
+    };
+
+    rsx! {
+        div { class: "auth-card",
+            div { class: "auth-card-head",
+                span { class: "eyebrow", "{tr(\"app_name\")}" }
+                h2 { "{tr(\"setup_title\")}" }
+                p { class: "muted", "{tr(\"setup_subtitle\")}" }
+            }
+            form {
+                class: "stack",
+                onsubmit: move |event| {
+                    event.prevent_default();
+                    submit(());
+                },
+                label { class: "field",
+                    span { "{tr(\"display_name\")}" }
+                    input {
+                        r#type: "text",
+                        value: "{display_name}",
+                        autocomplete: "name",
+                        placeholder: "أحمد أشرف",
+                        oninput: move |event| display_name.set(event.value()),
+                    }
+                }
+                label { class: "field",
+                    span { "{tr(\"username\")}" }
+                    input {
+                        r#type: "text",
+                        dir: "ltr",
+                        value: "{username}",
+                        autocomplete: "username",
+                        placeholder: "admin",
+                        oninput: move |event| username.set(event.value()),
+                    }
+                    small { class: "field-hint", "{tr(\"error.username_chars\")}" }
+                }
+                label { class: "field",
+                    span { "{tr(\"password\")}" }
+                    div { class: "input-with-action",
+                        input {
+                            r#type: if *show_password.read() { "text" } else { "password" },
+                            dir: "ltr",
+                            value: "{password}",
+                            autocomplete: "new-password",
+                            oninput: move |event| password.set(event.value()),
+                        }
+                        button {
+                            class: "input-action",
+                            r#type: "button",
+                            onclick: move |_| show_password.toggle(),
+                            if *show_password.read() { "{tr(\"hide_password\")}" } else { "{tr(\"show_password\")}" }
+                        }
+                    }
+                    small { class: "field-hint", "{tr(\"error.password_short\")}" }
+                }
+                label { class: "field",
+                    span { "{tr(\"confirm_password\")}" }
+                    input {
+                        r#type: if *show_password.read() { "text" } else { "password" },
+                        dir: "ltr",
+                        value: "{confirm}",
+                        autocomplete: "new-password",
+                        oninput: move |event| confirm.set(event.value()),
+                    }
+                }
+                label { class: "check-row",
+                    input {
+                        r#type: "checkbox",
+                        checked: *with_recovery.read(),
+                        onchange: move |event| with_recovery.set(event.checked()),
+                    }
+                    span { "{tr(\"generate_recovery_code\")}" }
+                }
+                FieldError { message: error.read().clone() }
+                button { class: "btn btn-primary btn-block btn-lg", r#type: "submit", "{tr(\"setup\")}" }
+            }
+            p { class: "auth-switch muted small",
+                "{tr(\"login\")}؟ "
+                button {
+                    class: "link-btn",
+                    r#type: "button",
+                    onclick: move |_| { navigator.push(Route::Login {}); },
+                    "{tr(\"login_button\")}"
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn RecoveryCodeCard(code: String, on_continue: EventHandler<()>) -> Element {
+    let state = use_context::<AppState>();
+    let lang = state.lang();
+    let tr = move |key: &str| t(lang, key);
+    let mut copied = use_signal(|| false);
+    let code_for_copy = code.clone();
+    rsx! {
+        div { class: "auth-card recovery-card",
+            div { class: "recovery-icon", "🔑" }
+            h2 { "{tr(\"recovery_code\")}" }
+            p { class: "muted", "{tr(\"recovery_code_warning\")}" }
+            code { class: "recovery-code", dir: "ltr", "{code}" }
+            div { class: "row gap-sm",
+                button {
+                    class: "btn btn-secondary",
+                    r#type: "button",
+                    onclick: move |_| {
+                        let script = format!(
+                            "const t=document.createElement('textarea');t.value='{}';document.body.appendChild(t);t.select();document.execCommand('copy');t.remove();",
+                            code_for_copy
+                        );
+                        let _ = document::eval(&script);
+                        copied.set(true);
+                    },
+                    if *copied.read() { "{tr(\"code_copied\")}" } else { "{tr(\"copy_code\")}" }
+                }
+                button {
+                    class: "btn btn-primary",
+                    r#type: "button",
+                    onclick: move |_| on_continue.call(()),
+                    "{tr(\"continue_label\")}"
+                }
+            }
+            p { class: "warning-note", "{tr(\"recovery_code_warning\")}" }
+        }
+    }
+}
+
+fn apply_login_result(
+    mut state: AppState,
+    navigator: Navigator,
+    result: Result<auth::LoginOutcome, AppError>,
+    mut error: Signal<Option<String>>,
+    mut active_shift: Signal<Option<Shift>>,
+    lang: Language,
+) {
+    match result {
+        Ok(auth::LoginOutcome::LoggedIn(session)) => {
+            let is_admin = session.user.role.is_admin();
+            state.session.set(Some(session));
+            state.locked.set(false);
+            state.touch();
+            state.cart.set(crate::domain::sale::Cart::default());
+            if is_admin {
+                navigator.push(Route::Dashboard {});
+            } else {
+                navigator.push(Route::Sell {});
+            }
+        }
+        Ok(auth::LoginOutcome::MustChangePassword(user)) => {
+            state.pending_user.set(Some(user));
+            navigator.push(Route::ChangePassword {});
+        }
+        Ok(auth::LoginOutcome::ActiveShift(shift)) => {
+            active_shift.set(Some(shift));
+        }
+        Err(failure) => {
+            error.set(Some(t(lang, &failure.key).to_string()));
+        }
+    }
+}
+
+#[component]
+pub fn LoginForm() -> Element {
+    let state = use_context::<AppState>();
+    let navigator = use_navigator();
+    let lang = state.lang();
+    let tr = move |key: &str| t(lang, key);
+    let mut username = use_signal(String::new);
+    let mut password = use_signal(String::new);
+    let mut opening_float = use_signal(|| "0.00".to_string());
+    let mut show_password = use_signal(|| false);
+    let mut error = use_signal(|| Option::<String>::None);
+    let mut active_shift = use_signal(|| Option::<Shift>::None);
+    let mut approval_user = use_signal(String::new);
+    let mut approval_password = use_signal(String::new);
+    let mut approval_error = use_signal(|| Option::<String>::None);
+
+    let mut do_login = move || {
+        error.set(None);
+        approval_error.set(None);
+        let Some(float) = parse_amount(&opening_float.read()) else {
+            error.set(Some(tr("error.invalid_amount").to_string()));
+            return;
+        };
+        let services = services();
+        let result = auth::login(
+            &services.db,
+            services.hasher.as_ref(),
+            &username.read(),
+            &password.read(),
+            float.minor(),
+        );
+        apply_login_result(state, navigator, result, error, active_shift, lang);
+    };
+
+    let force_end = move |_| {
+        approval_error.set(None);
+        let services = services();
+        let result = auth::force_end_active_shift(
+            &services.db,
+            services.hasher.as_ref(),
+            &approval_user.read(),
+            &approval_password.read(),
+        );
+        match result {
+            Ok(_) => {
+                active_shift.set(None);
+                approval_password.set(String::new());
+                let Some(float) = parse_amount(&opening_float.read()) else {
+                    error.set(Some(tr("error.invalid_amount").to_string()));
+                    return;
+                };
+                let result = auth::login(
+                    &services.db,
+                    services.hasher.as_ref(),
+                    &username.read(),
+                    &password.read(),
+                    float.minor(),
+                );
+                apply_login_result(state, navigator, result, error, active_shift, lang);
+            }
+            Err(failure) => approval_error.set(Some(tr(&failure.key).to_string())),
+        }
+    };
+
+    let shift_for_modal = active_shift.read().clone();
+    rsx! {
+        div { class: "auth-card",
+            div { class: "auth-card-head",
+                span { class: "eyebrow", "{tr(\"app_name\")}" }
+                h2 { "{tr(\"login\")}" }
+                p { class: "muted", "{tr(\"login_subtitle\")}" }
+            }
+            form {
+                class: "stack",
+                onsubmit: move |event| {
+                    event.prevent_default();
+                    do_login();
+                },
+                label { class: "field",
+                    span { "{tr(\"username\")}" }
+                    input {
+                        r#type: "text",
+                        dir: "ltr",
+                        value: "{username}",
+                        autocomplete: "username",
+                        autofocus: true,
+                        placeholder: "admin",
+                        oninput: move |event| username.set(event.value()),
+                    }
+                }
+                label { class: "field",
+                    span { "{tr(\"password\")}" }
+                    div { class: "input-with-action",
+                        input {
+                            r#type: if *show_password.read() { "text" } else { "password" },
+                            dir: "ltr",
+                            value: "{password}",
+                            autocomplete: "current-password",
+                            oninput: move |event| password.set(event.value()),
+                        }
+                        button {
+                            class: "input-action",
+                            r#type: "button",
+                            onclick: move |_| show_password.toggle(),
+                            if *show_password.read() { "{tr(\"hide_password\")}" } else { "{tr(\"show_password\")}" }
+                        }
+                    }
+                }
+                label { class: "field",
+                    span { "{tr(\"opening_float\")}" }
+                    input {
+                        r#type: "text",
+                        inputmode: "decimal",
+                        dir: "ltr",
+                        value: "{opening_float}",
+                        oninput: move |event| opening_float.set(event.value()),
+                    }
+                    small { class: "field-hint", "{tr(\"opening_float_hint\")}" }
+                }
+                FieldError { message: error.read().clone() }
+                button { class: "btn btn-primary btn-block btn-lg", r#type: "submit", "{tr(\"login_button\")}" }
+            }
+            div { class: "auth-links",
+                button {
+                    class: "link-btn",
+                    r#type: "button",
+                    onclick: move |_| { navigator.push(Route::Forgot {}); },
+                    "{tr(\"forgot_password\")}"
+                }
+            }
+        }
+        if let Some(shift) = shift_for_modal {
+            Modal {
+                title: tr("auth.active_shift").to_string(),
+                on_close: move |_| active_shift.set(None),
+                footer: rsx! {
+                    button {
+                        class: "btn btn-ghost",
+                        r#type: "button",
+                        onclick: move |_| active_shift.set(None),
+                        "{tr(\"cancel\")}"
+                    }
+                    button {
+                        class: "btn btn-danger",
+                        r#type: "button",
+                        onclick: force_end,
+                        "{tr(\"force_end_shift\")}"
+                    }
+                },
+                div { class: "stack",
+                    p { class: "muted", "{tr(\"auth.active_shift_desc\")}" }
+                    div { class: "info-grid",
+                        div { span { class: "muted small", "{tr(\"cashier\")}" } strong { "{shift.user_name}" } }
+                        div { span { class: "muted small", "{tr(\"opened_at\")}" } strong { dir: "ltr", "{crate::platform::clock::format_datetime(shift.started_at)}" } }
+                    }
+                    h3 { "{tr(\"force_end_shift\")}" }
+                    p { class: "muted small", "{tr(\"force_end_shift_desc\")}" }
+                    label { class: "field",
+                        span { "{tr(\"admin_username\")}" }
+                        input {
+                            r#type: "text",
+                            dir: "ltr",
+                            value: "{approval_user}",
+                            oninput: move |event| approval_user.set(event.value()),
+                        }
+                    }
+                    label { class: "field",
+                        span { "{tr(\"admin_password\")}" }
+                        input {
+                            r#type: "password",
+                            dir: "ltr",
+                            value: "{approval_password}",
+                            oninput: move |event| approval_password.set(event.value()),
+                        }
+                    }
+                    FieldError { message: approval_error.read().clone() }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn ForgotForm() -> Element {
+    let mut state = use_context::<AppState>();
+    let navigator = use_navigator();
+    let lang = state.lang();
+    let tr = move |key: &str| t(lang, key);
+    let mut username = use_signal(String::new);
+    let mut code = use_signal(String::new);
+    let mut password = use_signal(String::new);
+    let mut confirm = use_signal(String::new);
+    let mut error = use_signal(|| Option::<String>::None);
+
+    let mut submit = move |_| {
+        error.set(None);
+        let services = services();
+        let result = auth::reset_with_recovery(
+            &services.db,
+            services.hasher.as_ref(),
+            &username.read(),
+            &code.read(),
+            &password.read(),
+            &confirm.read(),
+        );
+        match result {
+            Ok(()) => {
+                state.ok("password_changed");
+                navigator.push(Route::Login {});
+            }
+            Err(failure) => error.set(Some(tr(&failure.key).to_string())),
+        }
+    };
+
+    rsx! {
+        div { class: "auth-card",
+            div { class: "auth-card-head",
+                span { class: "eyebrow", "{tr(\"app_name\")}" }
+                h2 { "{tr(\"forgot_password\")}" }
+                p { class: "muted", "{tr(\"forgot_password_desc\")}" }
+            }
+            form {
+                class: "stack",
+                onsubmit: move |event| {
+                    event.prevent_default();
+                    submit(());
+                },
+                label { class: "field",
+                    span { "{tr(\"username\")}" }
+                    input {
+                        r#type: "text",
+                        dir: "ltr",
+                        value: "{username}",
+                        autocomplete: "username",
+                        oninput: move |event| username.set(event.value()),
+                    }
+                }
+                label { class: "field",
+                    span { "{tr(\"recovery_code\")}" }
+                    input {
+                        r#type: "text",
+                        dir: "ltr",
+                        value: "{code}",
+                        placeholder: "{tr(\"recovery_code_hint\")}",
+                        oninput: move |event| code.set(event.value()),
+                    }
+                }
+                label { class: "field",
+                    span { "{tr(\"new_password\")}" }
+                    input {
+                        r#type: "password",
+                        dir: "ltr",
+                        value: "{password}",
+                        autocomplete: "new-password",
+                        oninput: move |event| password.set(event.value()),
+                    }
+                }
+                label { class: "field",
+                    span { "{tr(\"confirm_new_password\")}" }
+                    input {
+                        r#type: "password",
+                        dir: "ltr",
+                        value: "{confirm}",
+                        autocomplete: "new-password",
+                        oninput: move |event| confirm.set(event.value()),
+                    }
+                }
+                FieldError { message: error.read().clone() }
+                button { class: "btn btn-primary btn-block btn-lg", r#type: "submit", "{tr(\"reset_password\")}" }
+            }
+            div { class: "auth-links",
+                button {
+                    class: "link-btn",
+                    r#type: "button",
+                    onclick: move |_| { navigator.push(Route::Login {}); },
+                    "{tr(\"back\")}"
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn ChangePasswordForm() -> Element {
+    let mut state = use_context::<AppState>();
+    let navigator = use_navigator();
+    let lang = state.lang();
+    let tr = move |key: &str| t(lang, key);
+    let mut password = use_signal(String::new);
+    let mut confirm = use_signal(String::new);
+    let mut error = use_signal(|| Option::<String>::None);
+
+    let pending = state.pending_user.read().clone();
+    let Some(user) = pending else {
+        return rsx! {
+            div { class: "auth-card",
+                h2 { "{tr(\"change_password\")}" }
+                p { class: "muted", "{tr(\"login_required\")}" }
+                button {
+                    class: "btn btn-primary btn-block",
+                    r#type: "button",
+                    onclick: move |_| { navigator.push(Route::Login {}); },
+                    "{tr(\"login_button\")}"
+                }
+            }
+        };
+    };
+
+    let submit_user = user.clone();
+    let mut submit = move |_| {
+        error.set(None);
+        let services = services();
+        let result = auth::complete_forced_change(
+            &services.db,
+            services.hasher.as_ref(),
+            submit_user.id,
+            &password.read(),
+            &confirm.read(),
+            &submit_user.username,
+        );
+        match result {
+            Ok(_) => {
+                state.pending_user.set(None);
+                state.ok("password_changed");
+                navigator.push(Route::Login {});
+            }
+            Err(failure) => error.set(Some(tr(&failure.key).to_string())),
+        }
+    };
+
+    rsx! {
+        div { class: "auth-card",
+            div { class: "auth-card-head",
+                span { class: "eyebrow", "{tr(\"app_name\")}" }
+                h2 { "{tr(\"must_change_password\")}" }
+                p { class: "muted", "{tr(\"must_change_password_desc\")}" }
+            }
+            form {
+                class: "stack",
+                onsubmit: move |event| {
+                    event.prevent_default();
+                    submit(());
+                },
+                div { class: "user-strip",
+                    div { class: "avatar", "{user.display_name.chars().next().unwrap_or('7')}" }
+                    div {
+                        strong { "{user.display_name}" }
+                        span { class: "muted small", dir: "ltr", "@{user.username}" }
+                    }
+                }
+                label { class: "field",
+                    span { "{tr(\"new_password\")}" }
+                    input {
+                        r#type: "password",
+                        dir: "ltr",
+                        value: "{password}",
+                        autocomplete: "new-password",
+                        autofocus: true,
+                        oninput: move |event| password.set(event.value()),
+                    }
+                }
+                label { class: "field",
+                    span { "{tr(\"confirm_new_password\")}" }
+                    input {
+                        r#type: "password",
+                        dir: "ltr",
+                        value: "{confirm}",
+                        autocomplete: "new-password",
+                        oninput: move |event| confirm.set(event.value()),
+                    }
+                }
+                FieldError { message: error.read().clone() }
+                button { class: "btn btn-primary btn-block btn-lg", r#type: "submit", "{tr(\"save\")}" }
+            }
+        }
+    }
+}

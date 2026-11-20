@@ -1,0 +1,290 @@
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::domain::errors::{AppError, AppResult};
+use crate::domain::sale::{PaymentMethod, PricedLine, Sale, SaleDetail, SaleItem, SaleStatus};
+
+const SALE_COLUMNS: &str = "s.id, s.receipt_no, s.shift_id, s.cashier_id, u.display_name,
+    s.subtotal_minor, s.discount_total_minor, s.tax_total_minor, s.total_minor,
+    s.payment_method, s.cash_received_minor, s.change_minor, s.status,
+    s.return_window_days, s.return_deadline_at, s.tax_rate_bps, s.tax_inclusive, s.created_at";
+
+fn map_sale(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sale> {
+    Ok(Sale {
+        id: row.get(0)?,
+        receipt_no: row.get(1)?,
+        shift_id: row.get(2)?,
+        cashier_id: row.get(3)?,
+        cashier_name: row.get(4)?,
+        subtotal_minor: row.get(5)?,
+        discount_total_minor: row.get(6)?,
+        tax_total_minor: row.get(7)?,
+        total_minor: row.get(8)?,
+        payment_method: PaymentMethod::parse(&row.get::<_, String>(9)?),
+        cash_received_minor: row.get(10)?,
+        change_minor: row.get(11)?,
+        status: SaleStatus::parse(&row.get::<_, String>(12)?),
+        return_window_days: row.get(13)?,
+        return_deadline_at: row.get(14)?,
+        tax_rate_bps: row.get(15)?,
+        tax_inclusive: row.get::<_, i64>(16)? == 1,
+        created_at: row.get(17)?,
+    })
+}
+
+const ITEM_COLUMNS: &str = "id, sale_id, product_id, name_snapshot, sku_snapshot, unit_snapshot,
+    unit_price_minor, discount_minor, quantity, tax_minor, final_amount_minor,
+    cost_snapshot_minor, refunded_quantity, refunded_amount_minor";
+
+fn map_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<SaleItem> {
+    Ok(SaleItem {
+        id: row.get(0)?,
+        sale_id: row.get(1)?,
+        product_id: row.get(2)?,
+        name_snapshot: row.get(3)?,
+        sku_snapshot: row.get(4)?,
+        unit_snapshot: row.get(5)?,
+        unit_price_minor: row.get(6)?,
+        discount_minor: row.get(7)?,
+        quantity: row.get(8)?,
+        tax_minor: row.get(9)?,
+        final_amount_minor: row.get(10)?,
+        cost_snapshot_minor: row.get(11)?,
+        refunded_quantity: row.get(12)?,
+        refunded_amount_minor: row.get(13)?,
+    })
+}
+
+pub struct SaleInsert<'a> {
+    pub receipt_no: &'a str,
+    pub shift_id: i64,
+    pub cashier_id: i64,
+    pub subtotal_minor: i64,
+    pub discount_total_minor: i64,
+    pub tax_total_minor: i64,
+    pub total_minor: i64,
+    pub payment_method: PaymentMethod,
+    pub cash_received_minor: Option<i64>,
+    pub change_minor: Option<i64>,
+    pub return_window_days: i64,
+    pub return_deadline_at: Option<i64>,
+    pub tax_rate_bps: i64,
+    pub tax_inclusive: bool,
+    pub created_at: i64,
+}
+
+pub fn insert(conn: &Connection, sale: &SaleInsert<'_>) -> AppResult<i64> {
+    conn.execute(
+        "INSERT INTO sales(
+            receipt_no, shift_id, cashier_id, subtotal_minor, discount_total_minor,
+            tax_total_minor, total_minor, payment_method, cash_received_minor, change_minor,
+            status, return_window_days, return_deadline_at, tax_rate_bps, tax_inclusive, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'completed', ?11, ?12, ?13, ?14, ?15)",
+        params![
+            sale.receipt_no,
+            sale.shift_id,
+            sale.cashier_id,
+            sale.subtotal_minor,
+            sale.discount_total_minor,
+            sale.tax_total_minor,
+            sale.total_minor,
+            sale.payment_method.as_str(),
+            sale.cash_received_minor,
+            sale.change_minor,
+            sale.return_window_days,
+            sale.return_deadline_at,
+            sale.tax_rate_bps,
+            if sale.tax_inclusive { 1 } else { 0 },
+            sale.created_at,
+        ],
+    )
+    .map_err(AppError::from)?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn insert_item(conn: &Connection, sale_id: i64, line: &PricedLine) -> AppResult<i64> {
+    conn.execute(
+        "INSERT INTO sale_items(
+            sale_id, product_id, name_snapshot, sku_snapshot, unit_snapshot,
+            unit_price_minor, discount_minor, quantity, tax_minor, final_amount_minor,
+            cost_snapshot_minor, refunded_quantity, refunded_amount_minor
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 0)",
+        params![
+            sale_id,
+            line.product_id,
+            line.name,
+            line.sku,
+            line.unit,
+            line.unit_price_minor,
+            line.discount_minor,
+            line.quantity,
+            line.tax_minor,
+            line.final_amount_minor,
+            line.cost_minor,
+        ],
+    )
+    .map_err(AppError::from)?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn find_by_id(conn: &Connection, id: i64) -> AppResult<Option<Sale>> {
+    let sql = format!(
+        "SELECT {SALE_COLUMNS} FROM sales s JOIN users u ON u.id = s.cashier_id WHERE s.id = ?1"
+    );
+    conn.query_row(&sql, [id], map_sale)
+        .optional()
+        .map_err(AppError::from)
+}
+
+pub fn find_by_receipt(conn: &Connection, receipt_no: &str) -> AppResult<Option<Sale>> {
+    let sql = format!(
+        "SELECT {SALE_COLUMNS} FROM sales s JOIN users u ON u.id = s.cashier_id
+         WHERE s.receipt_no = ?1"
+    );
+    conn.query_row(&sql, [receipt_no.trim()], map_sale)
+        .optional()
+        .map_err(AppError::from)
+}
+
+pub fn items(conn: &Connection, sale_id: i64) -> AppResult<Vec<SaleItem>> {
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM sale_items WHERE sale_id = ?1 ORDER BY id");
+    let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
+    let rows = stmt
+        .query_map([sale_id], map_item)
+        .map_err(AppError::from)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+}
+
+pub fn find_item(conn: &Connection, id: i64) -> AppResult<Option<SaleItem>> {
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM sale_items WHERE id = ?1");
+    conn.query_row(&sql, [id], map_item)
+        .optional()
+        .map_err(AppError::from)
+}
+
+pub fn detail(conn: &Connection, sale_id: i64) -> AppResult<Option<SaleDetail>> {
+    let Some(sale) = find_by_id(conn, sale_id)? else {
+        return Ok(None);
+    };
+    let items = items(conn, sale_id)?;
+    Ok(Some(SaleDetail { sale, items }))
+}
+
+pub struct SaleFilter {
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub cashier_id: Option<i64>,
+    pub shift_id: Option<i64>,
+    pub payment: Option<PaymentMethod>,
+    pub status: Option<SaleStatus>,
+    pub query: Option<String>,
+    pub limit: i64,
+}
+
+pub fn list(conn: &Connection, filter: &SaleFilter) -> AppResult<Vec<Sale>> {
+    let mut sql =
+        format!("SELECT {SALE_COLUMNS} FROM sales s JOIN users u ON u.id = s.cashier_id WHERE 1=1");
+    let mut args: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(from) = filter.from {
+        args.push(from.into());
+        sql.push_str(&format!(" AND s.created_at >= ?{}", args.len()));
+    }
+    if let Some(to) = filter.to {
+        args.push(to.into());
+        sql.push_str(&format!(" AND s.created_at < ?{}", args.len()));
+    }
+    if let Some(cashier_id) = filter.cashier_id {
+        args.push(cashier_id.into());
+        sql.push_str(&format!(" AND s.cashier_id = ?{}", args.len()));
+    }
+    if let Some(shift_id) = filter.shift_id {
+        args.push(shift_id.into());
+        sql.push_str(&format!(" AND s.shift_id = ?{}", args.len()));
+    }
+    if let Some(payment) = filter.payment {
+        args.push(payment.as_str().to_string().into());
+        sql.push_str(&format!(" AND s.payment_method = ?{}", args.len()));
+    }
+    if let Some(status) = filter.status {
+        args.push(status.as_str().to_string().into());
+        sql.push_str(&format!(" AND s.status = ?{}", args.len()));
+    }
+    if let Some(query) = filter.query.as_ref().filter(|q| !q.trim().is_empty()) {
+        args.push(format!("%{}%", query.trim()).into());
+        sql.push_str(&format!(" AND s.receipt_no LIKE ?{}", args.len()));
+    }
+    args.push(filter.limit.clamp(1, 2000).into());
+    sql.push_str(&format!(
+        " ORDER BY s.created_at DESC, s.id DESC LIMIT ?{}",
+        args.len()
+    ));
+    let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
+    let rows = stmt
+        .query_map(rusqlite::params_from_iter(args.iter()), map_sale)
+        .map_err(AppError::from)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+}
+
+pub fn update_status(conn: &Connection, sale_id: i64, status: SaleStatus) -> AppResult<()> {
+    conn.execute(
+        "UPDATE sales SET status = ?1 WHERE id = ?2",
+        params![status.as_str(), sale_id],
+    )
+    .map_err(AppError::from)?;
+    Ok(())
+}
+
+pub fn apply_refund(
+    conn: &Connection,
+    sale_item_id: i64,
+    quantity: i64,
+    amount_minor: i64,
+) -> AppResult<()> {
+    let changed = conn
+        .execute(
+            "UPDATE sale_items SET refunded_quantity = refunded_quantity + ?1,
+             refunded_amount_minor = refunded_amount_minor + ?2
+             WHERE id = ?3 AND refunded_quantity + ?1 <= quantity
+               AND refunded_amount_minor + ?2 <= final_amount_minor",
+            params![quantity, amount_minor, sale_item_id],
+        )
+        .map_err(AppError::from)?;
+    if changed != 1 {
+        return Err(AppError::new("error.return_quantity"));
+    }
+    Ok(())
+}
+
+pub fn range_totals(conn: &Connection, from: i64, to: i64) -> AppResult<(i64, i64, i64, i64)> {
+    conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(total_minor), 0), COALESCE(SUM(tax_total_minor), 0),
+                COALESCE(SUM(discount_total_minor), 0)
+         FROM sales WHERE created_at >= ?1 AND created_at < ?2",
+        params![from, to],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )
+    .map_err(AppError::from)
+}
+
+pub fn profit_range(conn: &Connection, from: i64, to: i64) -> AppResult<i64> {
+    conn.query_row(
+        "SELECT COALESCE(SUM(
+            (si.final_amount_minor - si.tax_minor - si.refunded_amount_minor)
+            - ((si.quantity - si.refunded_quantity) * si.cost_snapshot_minor)
+         ), 0)
+         FROM sale_items si JOIN sales s ON s.id = si.sale_id
+         WHERE s.created_at >= ?1 AND s.created_at < ?2",
+        params![from, to],
+        |row| row.get(0),
+    )
+    .map_err(AppError::from)
+}
+
+/// Count completed sales for a shift.
+pub fn count_for_shift(conn: &Connection, shift_id: i64) -> AppResult<i64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM sales WHERE shift_id = ?1",
+        [shift_id],
+        |row| row.get(0),
+    )
+    .map_err(AppError::from)
+}

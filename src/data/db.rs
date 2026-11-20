@@ -1,0 +1,408 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use rusqlite::backup::Backup;
+use rusqlite::{Connection, Transaction};
+
+use crate::domain::errors::{err_detail, AppError, AppResult};
+use crate::platform::clock::now_ms;
+
+const MIGRATIONS: &[(&str, &str)] = &[
+    ("0001_init", include_str!("migrations/0001_init.sql")),
+    (
+        "0002_seed_settings",
+        include_str!("migrations/0002_seed_settings.sql"),
+    ),
+];
+
+/// Thread-safe handle to the single local SQLite connection.
+#[derive(Clone)]
+pub struct Db {
+    conn: Arc<Mutex<Connection>>,
+    path: PathBuf,
+}
+
+impl std::fmt::Debug for Db {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Db").field("path", &self.path).finish()
+    }
+}
+
+impl Db {
+    pub fn open(path: &Path, pre_migration_backup_dir: &Path) -> AppResult<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                err_detail(
+                    "error.create_data_dir",
+                    format!("could not create {}: {e}", parent.display()),
+                )
+            })?;
+        }
+        let conn = Connection::open(path).map_err(|e| {
+            err_detail(
+                "error.database_open",
+                format!("could not open {}: {e}", path.display()),
+            )
+        })?;
+        prepare_connection(&conn)?;
+        ensure_fts5(&conn)?;
+
+        let has_existing_schema = table_exists(&conn, "users")?;
+        if has_existing_schema {
+            let pending = pending_migrations(&conn)?;
+            if !pending.is_empty() {
+                create_pre_migration_backup(&conn, pre_migration_backup_dir)?;
+            }
+        }
+
+        migrate(&conn)?;
+        quick_check(&conn)?;
+
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+            path: path.to_path_buf(),
+        })
+    }
+
+    /// In-memory database used by tests.
+    pub fn open_in_memory() -> AppResult<Self> {
+        let conn = Connection::open_in_memory().map_err(AppError::from)?;
+        prepare_connection(&conn)?;
+        ensure_fts5(&conn)?;
+        migrate(&conn)?;
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+            path: PathBuf::from(":memory:"),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn lock(&self) -> AppResult<MutexGuard<'_, Connection>> {
+        self.conn
+            .lock()
+            .map_err(|_| AppError::new("error.database_busy"))
+    }
+
+    /// Run a closure inside a single transaction. The closure must not panic.
+    pub fn txn<T>(&self, f: impl FnOnce(&Transaction<'_>) -> AppResult<T>) -> AppResult<T> {
+        let mut guard = self.lock()?;
+        let tx = guard.transaction().map_err(AppError::from)?;
+        let value = f(&tx)?;
+        tx.commit().map_err(AppError::from)?;
+        Ok(value)
+    }
+
+    pub fn meta_get(&self, key: &str) -> AppResult<Option<String>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare("SELECT value FROM app_meta WHERE key = ?1")
+            .map_err(AppError::from)?;
+        let mut rows = stmt.query([key]).map_err(AppError::from)?;
+        match rows.next().map_err(AppError::from)? {
+            Some(row) => Ok(Some(row.get(0).map_err(AppError::from)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn meta_set(&self, key: &str, value: &str) -> AppResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO app_meta(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![key, value],
+        )
+        .map_err(AppError::from)?;
+        Ok(())
+    }
+
+    pub fn schema_version(&self) -> AppResult<String> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT COALESCE(MAX(version), '0') FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(AppError::from)
+    }
+
+    pub fn integrity_check(&self) -> AppResult<String> {
+        let conn = self.lock()?;
+        conn.query_row("PRAGMA quick_check", [], |row| row.get(0))
+            .map_err(AppError::from)
+    }
+
+    /// Copy the live database into `destination` using the SQLite backup API.
+    pub fn backup_to(&self, destination: &Path) -> AppResult<()> {
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let source = self.lock()?;
+        let mut target = Connection::open(destination).map_err(AppError::from)?;
+        {
+            let backup = Backup::new(&source, &mut target).map_err(AppError::from)?;
+            backup
+                .run_to_completion(50, Duration::from_millis(20), None)
+                .map_err(AppError::from)?;
+        }
+        target
+            .execute_batch("PRAGMA journal_mode=DELETE;")
+            .map_err(AppError::from)?;
+        Ok(())
+    }
+}
+
+fn prepare_connection(conn: &Connection) -> AppResult<()> {
+    conn.busy_timeout(Duration::from_millis(5_000))
+        .map_err(AppError::from)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         PRAGMA synchronous = NORMAL;",
+    )
+    .map_err(AppError::from)?;
+    // WAL is unsupported for :memory: databases; ignore that specific failure.
+    let _ = conn.pragma_update(None, "journal_mode", "WAL");
+    Ok(())
+}
+
+pub fn ensure_fts5(conn: &Connection) -> AppResult<()> {
+    let probe = conn.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS temp.fts5_probe USING fts5(x);
+         DROP TABLE IF EXISTS temp.fts5_probe;",
+    );
+    probe.map_err(|e| {
+        err_detail(
+            "error.fts5_missing",
+            format!("SQLite build does not provide FTS5: {e}"),
+        )
+    })
+}
+
+fn table_exists(conn: &Connection, table: &str) -> AppResult<bool> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+            [table],
+            |row| row.get(0),
+        )
+        .map_err(AppError::from)?;
+    Ok(count > 0)
+}
+
+fn pending_migrations(conn: &Connection) -> AppResult<Vec<&'static str>> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+            version TEXT PRIMARY KEY,
+            applied_at INTEGER NOT NULL
+        );",
+    )
+    .map_err(AppError::from)?;
+    let mut applied = HashSet::new();
+    let mut stmt = conn
+        .prepare("SELECT version FROM schema_migrations")
+        .map_err(AppError::from)?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(AppError::from)?;
+    for row in rows {
+        applied.insert(row.map_err(AppError::from)?);
+    }
+    Ok(MIGRATIONS
+        .iter()
+        .filter(|(version, _)| !applied.contains(*version))
+        .map(|(version, _)| *version)
+        .collect())
+}
+
+fn migrate(conn: &Connection) -> AppResult<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+            version TEXT PRIMARY KEY,
+            applied_at INTEGER NOT NULL
+        );",
+    )
+    .map_err(AppError::from)?;
+
+    let mut applied = HashSet::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT version FROM schema_migrations")
+            .map_err(AppError::from)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(AppError::from)?;
+        for row in rows {
+            applied.insert(row.map_err(AppError::from)?);
+        }
+    }
+
+    for (version, sql) in MIGRATIONS {
+        if applied.contains(*version) {
+            continue;
+        }
+        conn.execute_batch("BEGIN IMMEDIATE;")
+            .map_err(AppError::from)?;
+        let result = (|| -> AppResult<()> {
+            conn.execute_batch(sql).map_err(AppError::from)?;
+            conn.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
+                rusqlite::params![version, now_ms()],
+            )
+            .map_err(AppError::from)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                conn.execute_batch("COMMIT;").map_err(AppError::from)?;
+                tracing::info!(migration = version, "applied migration");
+            }
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn quick_check(conn: &Connection) -> AppResult<()> {
+    let result: String = conn
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(AppError::from)?;
+    if result.eq_ignore_ascii_case("ok") {
+        Ok(())
+    } else {
+        Err(err_detail("error.database_corrupt", result))
+    }
+}
+
+fn create_pre_migration_backup(conn: &Connection, dir: &Path) -> AppResult<()> {
+    std::fs::create_dir_all(dir)?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let dest = dir.join(format!("pre-migration-{stamp}.sqlite3"));
+    let mut target = Connection::open(&dest).map_err(AppError::from)?;
+    {
+        let backup = Backup::new(conn, &mut target).map_err(AppError::from)?;
+        backup
+            .run_to_completion(50, Duration::from_millis(20), None)
+            .map_err(AppError::from)?;
+    }
+    tracing::info!(path = %dest.display(), "created pre-migration backup");
+    Ok(())
+}
+
+/// Validate a candidate backup without modifying it.
+pub fn validate_backup_file(path: &Path) -> AppResult<()> {
+    if !path.exists() {
+        return Err(AppError::new("error.backup_not_found"));
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| err_detail("error.backup_invalid", e.to_string()))?;
+    let check: String = conn
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|e| err_detail("error.backup_invalid", e.to_string()))?;
+    if !check.eq_ignore_ascii_case("ok") {
+        return Err(err_detail("error.backup_invalid", check));
+    }
+    for table in [
+        "users",
+        "products",
+        "sales",
+        "settings",
+        "schema_migrations",
+    ] {
+        if !table_exists(&conn, table)? {
+            return Err(err_detail(
+                "error.backup_invalid",
+                format!("missing table {table}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Copy a validated backup into the live database and report success.
+pub fn restore_backup(db: &Db, backup_path: &Path) -> AppResult<()> {
+    validate_backup_file(backup_path)?;
+    let source = Connection::open_with_flags(
+        backup_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| err_detail("error.backup_invalid", e.to_string()))?;
+    let mut live = db.lock()?;
+    {
+        let backup = Backup::new(&source, &mut live).map_err(AppError::from)?;
+        backup
+            .run_to_completion(50, Duration::from_millis(20), None)
+            .map_err(AppError::from)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_db() -> Db {
+        Db::open_in_memory().expect("db")
+    }
+
+    #[test]
+    fn migrates_and_seeds() {
+        let db = test_db();
+        let guard = db.lock().unwrap();
+        let count: i64 = guard
+            .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))
+            .unwrap();
+        assert!(count >= 25);
+        let fts: i64 = guard
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name='product_fts'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fts, 1);
+    }
+
+    #[test]
+    fn stock_movements_are_append_only() {
+        let db = test_db();
+        let guard = db.lock().unwrap();
+        let now = now_ms();
+        guard
+            .execute(
+                "INSERT INTO users(username, display_name, password_hash, role, created_at, updated_at)
+                 VALUES ('admin', 'Admin', 'hash', 'admin', ?1, ?1)",
+                [now],
+            )
+            .unwrap();
+        guard
+            .execute(
+                "INSERT INTO products(sku, name, price_minor, created_at, updated_at)
+                 VALUES ('P1', 'Test', 100, ?1, ?1)",
+                [now],
+            )
+            .unwrap();
+        guard
+            .execute(
+                "INSERT INTO stock_movements(product_id, delta, balance_after, movement_type, actor_id, created_at)
+                 VALUES (1, 5, 5, 'initial', 1, ?1)",
+                [now],
+            )
+            .unwrap();
+        assert!(guard
+            .execute("UPDATE stock_movements SET delta = 10 WHERE id = 1", [])
+            .is_err());
+        assert!(guard
+            .execute("DELETE FROM stock_movements WHERE id = 1", [])
+            .is_err());
+    }
+}
