@@ -756,7 +756,7 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                     button {
                         class: "btn btn-secondary btn-block",
                         r#type: "button",
-                        onclick: move |event| select_image(event),
+                        onclick: select_image,
                         "{tr(\"upload_image\")}"
                     }
                     p { class: "muted small", "{tr(\"image_hint\")}" }

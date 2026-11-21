@@ -28,6 +28,7 @@ fn shellexpand_home(input: &str) -> String {
     input.to_string()
 }
 
+#[allow(clippy::needless_return)]
 fn os_default_data_dir() -> AppResult<PathBuf> {
     #[cfg(target_os = "macos")]
     {

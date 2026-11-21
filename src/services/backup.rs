@@ -126,7 +126,7 @@ pub fn list(settings: &Settings, paths: &Paths) -> AppResult<Vec<BackupInfo>> {
             modified_ms,
         });
     }
-    backups.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    backups.sort_by_key(|b| std::cmp::Reverse(b.modified_ms));
     Ok(backups)
 }
 
@@ -149,7 +149,7 @@ fn prune(dir: &Path, retention: i64) -> AppResult<()> {
             .unwrap_or_default();
         files.push((modified, path));
     }
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
     for (_, path) in files.into_iter().skip(retention) {
         let _ = std::fs::remove_file(path);
     }

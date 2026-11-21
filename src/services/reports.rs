@@ -154,7 +154,7 @@ pub fn auth_events(
     db: &Db,
     username: Option<&str>,
     limit: i64,
-) -> AppResult<Vec<(i64, Option<i64>, Option<String>, String, i64)>> {
+) -> AppResult<Vec<crate::data::audit::AuthEventRow>> {
     actor.require_admin()?;
     let conn = db.lock()?;
     audit::list_auth_events(&conn, username, limit)

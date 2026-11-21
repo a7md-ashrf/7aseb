@@ -15,6 +15,7 @@ pub struct AuditEvent {
     pub created_at: i64,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn log(
     conn: &Connection,
     actor_id: Option<i64>,
@@ -25,10 +26,8 @@ pub fn log(
     shift_id: Option<i64>,
     now: i64,
 ) -> AppResult<()> {
-    let details_json = match details {
-        Some(value) => Some(serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string())),
-        None => None,
-    };
+    let details_json =
+        details.map(|value| serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string()));
     conn.execute(
         "INSERT INTO audit_events(
             actor_id, action, entity_type, entity_id, details_json, shift_id, created_at
@@ -55,10 +54,8 @@ pub fn auth_event(
     details: Option<serde_json::Value>,
     now: i64,
 ) -> AppResult<()> {
-    let details_json = match details {
-        Some(value) => Some(serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string())),
-        None => None,
-    };
+    let details_json =
+        details.map(|value| serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string()));
     conn.execute(
         "INSERT INTO auth_events(user_id, username_attempted, event_type, occurred_at, details_json)
          VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -127,11 +124,13 @@ pub fn list(conn: &Connection, filter: &AuditFilter) -> AppResult<Vec<AuditEvent
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
 
+pub type AuthEventRow = (i64, Option<i64>, Option<String>, String, i64);
+
 pub fn list_auth_events(
     conn: &Connection,
     username: Option<&str>,
     limit: i64,
-) -> AppResult<Vec<(i64, Option<i64>, Option<String>, String, i64)>> {
+) -> AppResult<Vec<AuthEventRow>> {
     let mut stmt = conn
         .prepare(
             "SELECT id, user_id, username_attempted, event_type, occurred_at

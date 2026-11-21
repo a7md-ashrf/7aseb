@@ -1,3 +1,4 @@
+#![allow(dead_code, unused, unreachable_code)]
 mod app;
 mod components;
 mod data;

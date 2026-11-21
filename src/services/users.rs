@@ -114,10 +114,12 @@ pub fn set_active(actor: &Actor, db: &Db, user_id: i64, active: bool) -> AppResu
     db.txn(|tx| {
         let target =
             users::find_by_id(tx, user_id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
-        if !active && target.role == Role::Admin && target.is_active {
-            if users::count_active_admins(tx)? <= 1 {
-                return Err(AppError::new("error.last_admin"));
-            }
+        if !active
+            && target.role == Role::Admin
+            && target.is_active
+            && users::count_active_admins(tx)? <= 1
+        {
+            return Err(AppError::new("error.last_admin"));
         }
         users::set_active(tx, user_id, active, now)?;
         if !active {

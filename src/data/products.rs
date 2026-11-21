@@ -313,10 +313,12 @@ pub fn set_active(conn: &Connection, id: i64, active: bool, now: i64) -> AppResu
     Ok(())
 }
 
+pub type CategoryProductRow = (i64, String, String, String, Option<String>, String);
+
 pub fn category_products(
     conn: &Connection,
     category_id: i64,
-) -> AppResult<Vec<(i64, String, String, String, Option<String>, String)>> {
+) -> AppResult<Vec<CategoryProductRow>> {
     let mut stmt = conn
         .prepare(
             "SELECT p.id, p.name, p.description, p.sku, p.barcode, COALESCE(c.name, '')
@@ -387,8 +389,7 @@ pub fn image_data_urls(conn: &Connection, product_ids: &[i64]) -> AppResult<Hash
     if product_ids.is_empty() {
         return Ok(map);
     }
-    let placeholders = std::iter::repeat("?")
-        .take(product_ids.len())
+    let placeholders = std::iter::repeat_n("?", product_ids.len())
         .collect::<Vec<_>>()
         .join(",");
     let sql = format!(

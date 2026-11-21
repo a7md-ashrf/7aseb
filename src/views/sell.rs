@@ -155,10 +155,8 @@ pub fn SellPage() -> Element {
             let current = *selected.read();
             selected.set(current.saturating_sub(1));
         }
-        Key::Escape => {
-            if !query.read().is_empty() {
-                query.set(String::new());
-            }
+        Key::Escape if !query.read().is_empty() => {
+            query.set(String::new());
         }
         _ => {}
     };
@@ -342,7 +340,7 @@ pub fn SellPage() -> Element {
                                 query.set(event.value());
                                 selected.set(0);
                             },
-                            onkeydown: move |event| on_search_key(event),
+                            onkeydown: on_search_key,
                         }
                         span { class: "search-kbd", "F2" }
                     }

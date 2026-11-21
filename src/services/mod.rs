@@ -315,3 +315,6 @@ fn build_hasher(db: &Db) -> AppResult<PasswordHasher> {
         }
     }
 }
+
+#[cfg(test)]
+mod integration_tests;
