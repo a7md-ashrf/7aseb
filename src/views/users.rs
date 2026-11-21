@@ -214,17 +214,20 @@ pub fn UsersPage() -> Element {
             FieldError { message: error.read().clone() }
 
             match list() {
-                None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                None => rsx! {
+                    Spinner { label: Some(tr("loading").to_string()) }
+                },
                 Some(Err(failure)) => rsx! {
                     EmptyState { title: tr(&failure.key).to_string(), hint: failure.detail.clone() }
                 },
                 Some(Ok(items)) => {
                     if items.is_empty() {
-                        rsx! { EmptyState { title: tr("no_data").to_string() } }
+                        rsx! {
+                            EmptyState { title: tr("no_data").to_string() }
+                        }
                     } else {
                         rsx! {
-                            SectionCard {
-                                title: format!("{} {}", items.len(), tr("users_count")),
+                            SectionCard { title: format!("{} {}", items.len(), tr("users_count")),
                                 div { class: "table-wrap",
                                     table { class: "data-table",
                                         thead {
@@ -392,18 +395,33 @@ fn UserRow(
             td { dir: "ltr", "{user.username}" }
             td {
                 if role_value == Role::Admin {
-                    Badge { label: tr("admin").to_string(), tone: Some("info".to_string()) }
+                    Badge {
+                        label: tr("admin").to_string(),
+                        tone: Some("info".to_string()),
+                    }
                 } else {
-                    Badge { label: tr("cashier_role").to_string(), tone: Some("neutral".to_string()) }
+                    Badge {
+                        label: tr("cashier_role").to_string(),
+                        tone: Some("neutral".to_string()),
+                    }
                 }
             }
             td {
                 if locked {
-                    Badge { label: tr("auth.locked").to_string(), tone: Some("danger".to_string()) }
+                    Badge {
+                        label: tr("auth.locked").to_string(),
+                        tone: Some("danger".to_string()),
+                    }
                 } else if active {
-                    Badge { label: tr("active").to_string(), tone: Some("success".to_string()) }
+                    Badge {
+                        label: tr("active").to_string(),
+                        tone: Some("success".to_string()),
+                    }
                 } else {
-                    Badge { label: tr("inactive").to_string(), tone: Some("neutral".to_string()) }
+                    Badge {
+                        label: tr("inactive").to_string(),
+                        tone: Some("neutral".to_string()),
+                    }
                 }
             }
             td {
@@ -440,7 +458,11 @@ fn UserRow(
                         class: "btn btn-ghost btn-sm",
                         r#type: "button",
                         onclick: move |_| on_action.call((role.clone(), UserAction::ToggleRole)),
-                        if role_value == Role::Admin { "{tr(\"cashier_role\")}" } else { "{tr(\"admin\")}" }
+                        if role_value == Role::Admin {
+                            "{tr(\"cashier_role\")}"
+                        } else {
+                            "{tr(\"admin\")}"
+                        }
                     }
                     button {
                         class: "btn btn-ghost btn-sm",

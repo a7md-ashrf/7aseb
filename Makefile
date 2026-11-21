@@ -8,11 +8,11 @@ help: ## Show available commands
 install: ## Install the Dioxus CLI
 	cargo install dioxus-cli
 
-run: ## Run the desktop app with hot reload
-	dx serve --platform desktop
-
 clean:
 	rm -rf target
+
+desktop: ## Run the desktop app with hot reload
+	dx serve --platform desktop
 
 web: ## Run the web app with hot reload
 	dx serve --platform web

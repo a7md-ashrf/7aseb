@@ -2076,7 +2076,8 @@ textarea::placeholder {
 /* ---------- Auth ---------- */
 
 .auth-page {
-  min-height: 100vh;
+  height: 100vh;
+  /* max-height: 100vh; */
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(420px, 0.92fr);
   background: var(--app-bg);
