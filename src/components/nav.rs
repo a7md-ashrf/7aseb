@@ -98,8 +98,7 @@ pub fn Sidebar() -> Element {
                         r#type: "button",
                         aria_label: "{tr(\"lock\")}",
                         onclick: move |_| {
-                            state.locked.set(true);
-                            state.touch();
+                            state.lock_screen();
                         },
                         "◍"
                     }
@@ -108,8 +107,18 @@ pub fn Sidebar() -> Element {
                         r#type: "button",
                         aria_label: "{tr(\"logout\")}",
                         onclick: move |_| {
-                            state.sign_out();
-                            navigator.push(Route::Login {});
+                            let has_open_shift = state
+                                .session
+                                .read()
+                                .as_ref()
+                                .and_then(|session| session.shift.as_ref())
+                                .is_some();
+                            if has_open_shift && state.settings.read().cash_drawer_enabled {
+                                navigator.push(Route::ShiftPage {});
+                            } else {
+                                state.sign_out();
+                                navigator.push(Route::Login {});
+                            }
                         },
                         "⏻"
                     }
@@ -181,8 +190,7 @@ pub fn CashierTopBar() -> Element {
                     class: "btn btn-secondary btn-sm",
                     r#type: "button",
                     onclick: move |_| {
-                        state.locked.set(true);
-                        state.touch();
+                        state.lock_screen();
                     },
                     "{tr(\"lock\")}"
                 }

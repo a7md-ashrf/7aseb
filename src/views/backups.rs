@@ -20,7 +20,6 @@ pub fn BackupsPage() -> Element {
     let mut password = use_signal(String::new);
     let mut restore_error = use_signal(|| Option::<String>::None);
     let mut restart_required = use_signal(|| false);
-    let mut show_restore_info = use_signal(|| false);
 
     let settings = state.settings.read().clone();
     let dir = backup::backup_dir(&settings, &services().paths);
@@ -83,7 +82,6 @@ pub fn BackupsPage() -> Element {
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| path.display().to_string());
                 restore_target.set(Some((name, path)));
-                show_restore_info.set(false);
             }
             Err(failure) => error.set(Some(tr(&failure.key).to_string())),
         }
@@ -121,6 +119,13 @@ pub fn BackupsPage() -> Element {
             Ok(_) => {
                 restore_target.set(None);
                 password.set(String::new());
+                // The live DB was just replaced: invalidate the stale
+                // in-memory session and reload state from the restored DB.
+                state.clear_session();
+                state.reload_settings();
+                if let Ok(has_users) = services().has_users() {
+                    state.has_users.set(has_users);
+                }
                 restart_required.set(true);
             }
             Err(failure) => restore_error.set(Some(tr(&failure.key).to_string())),
@@ -273,7 +278,9 @@ pub fn BackupsPage() -> Element {
         if *restart_required.read() {
             Modal {
                 title: tr("restore_done").to_string(),
-                on_close: move |_| restart_required.set(false),
+                // Non-dismissible: the restored DB may predate the current
+                // schema, so the only safe exits are a full app restart.
+                on_close: move |_| -> () { std::process::exit(0) },
                 footer: rsx! {
                     button {
                         class: "btn btn-primary",

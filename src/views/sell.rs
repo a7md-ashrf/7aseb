@@ -3,13 +3,13 @@ use dioxus::prelude::*;
 use crate::app::AppState;
 use crate::components::receipt::{ReceiptData, ReceiptModal};
 use crate::components::ui::{ConfirmDialog, EmptyState, FieldError, Modal, MoneyText, Spinner};
-use crate::data::products::ProductFilter;
 use crate::domain::product::Product;
 use crate::domain::sale::{quote, Cart, CartLine, CheckoutRequest, PaymentMethod, SaleDetail};
-use crate::domain::settings::Settings;
 use crate::i18n::Language;
 use crate::services::checkout::{self, CartNoticeKind};
 use crate::services::{catalog, services};
+
+const LOGO: Asset = asset!("/assets/7-logo.png");
 
 fn focus_search() {
     let _ = document::eval(
@@ -82,7 +82,6 @@ pub fn SellPage() -> Element {
     let mut payment_error = use_signal(|| Option::<String>::None);
     let mut notices = use_signal(Vec::<String>::new);
     let mut processing = use_signal(|| false);
-    let mut picker_open = use_signal(|| false);
 
     let categories =
         use_resource(move || async move { catalog::list_categories(&services().db, false) });
@@ -116,7 +115,22 @@ pub fn SellPage() -> Element {
     let held_count = state.held_sales.read().len();
 
     let mut add_selected = move || {
-        let items = results().and_then(|result| result.ok()).unwrap_or_default();
+        let trimmed = query.read().trim().to_string();
+        // Barcode scanners type and send Enter within milliseconds, faster
+        // than the async search resource settles. Resolve non-empty queries
+        // synchronously (exact barcode/SKU first) so Enter never adds a stale
+        // browse-grid item.
+        let items = if trimmed.is_empty() {
+            results().and_then(|result| result.ok()).unwrap_or_default()
+        } else {
+            match catalog::search_for_sale(&services().db, &trimmed) {
+                Ok(items) => items,
+                Err(failure) => {
+                    state.fail(&failure.key);
+                    return;
+                }
+            }
+        };
         if items.is_empty() {
             state.fail("scan_unknown");
             return;
@@ -134,7 +148,7 @@ pub fn SellPage() -> Element {
         }
     };
 
-    let mut on_search_key = move |event: KeyboardEvent| match event.key() {
+    let on_search_key = move |event: KeyboardEvent| match event.key() {
         Key::Enter => {
             event.prevent_default();
             add_selected();
@@ -259,6 +273,9 @@ pub fn SellPage() -> Element {
                         receipt.set(Some(detail));
                         results.restart();
                         focus_search();
+                        if settings_now.receipt_print_automatically {
+                            crate::platform::print::print();
+                        }
                     }
                     Err(error) => {
                         payment_error.set(Some(tr(&error.key).to_string()));
@@ -330,6 +347,7 @@ pub fn SellPage() -> Element {
                         span { class: "search-icon", "⌕" }
                         input {
                             id: "sell-search",
+                            "data-testid": "sell-search",
                             r#type: "text",
                             class: "search-input",
                             placeholder: "{tr(\"search_placeholder\")}",
@@ -415,7 +433,7 @@ pub fn SellPage() -> Element {
                                                         if let Some(image) = image {
                                                             img { src: "{image}", alt: "{product.name}" }
                                                         } else {
-                                                            span { class: "thumb-letter", "{product.name.chars().next().unwrap_or('7')}" }
+                                                            img { src: LOGO, alt: "{product.name}", class: "product-placeholder-logo" }
                                                         }
                                                         if product.is_out_of_stock() {
                                                             span { class: "stock-badge out", "{tr(\"out_of_stock\")}" }
@@ -524,17 +542,12 @@ pub fn SellPage() -> Element {
                     button {
                         class: "btn btn-primary btn-block btn-xl",
                         r#type: "button",
+                        "data-testid": "pay-btn",
                         disabled: cart_is_empty,
                         onclick: move |_| open_payment(),
                         "{tr(\"pay\")}"
                         span { class: "kbd-hint", "F4" }
                     }
-                }
-            }
-
-            if *picker_open.read() {
-                Modal { title: tr("all_categories").to_string(), on_close: move |_| picker_open.set(false),
-                    p { class: "muted", "{tr(\"loading\")}" }
                 }
             }
         }
@@ -760,23 +773,4 @@ fn CartRow(line: CartLine, symbol: String, on_change: EventHandler<(i64, i64)>) 
             }
         }
     }
-}
-
-/// Kept for category browsing in future filter UI.
-#[allow(dead_code)]
-fn _filter_for(category: Option<i64>) -> ProductFilter {
-    ProductFilter {
-        query: String::new(),
-        category_id: category,
-        only_active: true,
-        low_stock: false,
-        limit: 48,
-        offset: 0,
-    }
-}
-
-/// Cart validation helper exposed for tests and future use.
-#[allow(dead_code)]
-fn _settings_of(settings: &Settings) -> Settings {
-    settings.clone()
 }

@@ -95,7 +95,7 @@ pub fn AuthSplit(title_key: &'static str, children: Element) -> Element {
                     }
                 }
                 div { class: "auth-brand-body",
-                    h1 { "{tr(title_key)}" }
+                    h1 { "data-testid": "auth-split-title", "{tr(title_key)}" }
                     p { "{tr(\"app_tagline\")}" }
                     ul { class: "auth-points",
                         for key in ["auth_point_sell", "partial_refund", "backups"] {
@@ -156,21 +156,21 @@ pub fn AppLayout() -> Element {
             if minutes > 0 && has_session && !locked {
                 let idle = crate::platform::clock::now_ms() - *state.last_activity.read();
                 if idle >= minutes * 60_000 {
-                    state.locked.set(true);
+                    state.lock_screen();
                 }
             }
         }
     });
 
     let stage = use_memo(move || {
-        if state.session.read().is_none() {
+        if state.pending_user.read().is_some() {
+            Stage::ChangePassword
+        } else if state.session.read().is_none() {
             if *state.has_users.read() {
                 Stage::Login
             } else {
                 Stage::Setup
             }
-        } else if state.pending_user.read().is_some() {
-            Stage::ChangePassword
         } else {
             Stage::Ready
         }
@@ -221,7 +221,6 @@ pub fn AppLayout() -> Element {
 pub fn LockOverlay() -> Element {
     let mut state = use_context::<AppState>();
     let tr = use_tr();
-    let navigator = use_navigator();
     let mut password = use_signal(String::new);
     let mut error = use_signal(|| Option::<String>::None);
     let mut busy = use_signal(|| false);
@@ -271,6 +270,7 @@ pub fn LockOverlay() -> Element {
     rsx! {
         div {
             class: "lock-overlay",
+            "data-testid": "lock-overlay",
             role: "dialog",
             "aria-modal": "true",
             "aria-labelledby": "lock-title",
@@ -306,20 +306,10 @@ pub fn LockOverlay() -> Element {
                     button {
                         class: "btn btn-primary btn-block",
                         r#type: "submit",
+                        "data-testid": "lock-unlock-btn",
                         disabled: *busy.read(),
                         "{tr(\"unlock\")}"
                     }
-                }
-                // Sending the user to /login on sign-out also stops the next
-                // person from landing on the previous user's page.
-                button {
-                    class: "btn btn-ghost btn-sm",
-                    r#type: "button",
-                    onclick: move |_| {
-                        state.sign_out();
-                        navigator.push(Route::Login {});
-                    },
-                    "{tr(\"logout\")}"
                 }
             }
         }

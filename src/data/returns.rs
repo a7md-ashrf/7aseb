@@ -98,13 +98,6 @@ pub fn find_by_id(conn: &Connection, id: i64) -> AppResult<Option<Return>> {
         .map_err(AppError::from)
 }
 
-pub fn find_by_no(conn: &Connection, return_no: &str) -> AppResult<Option<Return>> {
-    let sql = format!("{} WHERE r.return_no = ?1", base_select());
-    conn.query_row(&sql, [return_no.trim()], map_return)
-        .optional()
-        .map_err(AppError::from)
-}
-
 pub fn items(conn: &Connection, return_id: i64) -> AppResult<Vec<ReturnItem>> {
     let mut stmt = conn
         .prepare(
@@ -196,16 +189,4 @@ pub fn range_total(conn: &Connection, from: i64, to: i64) -> AppResult<(i64, i64
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )
     .map_err(AppError::from)
-}
-
-pub fn for_sale(conn: &Connection, sale_id: i64) -> AppResult<Vec<Return>> {
-    let sql = format!(
-        "{} WHERE r.sale_id = ?1 ORDER BY r.created_at DESC",
-        base_select()
-    );
-    let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
-    let rows = stmt
-        .query_map([sale_id], map_return)
-        .map_err(AppError::from)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }

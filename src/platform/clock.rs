@@ -23,10 +23,6 @@ pub fn format_datetime(ms: i64) -> String {
     local_from_ms(ms).format("%d/%m/%Y %H:%M").to_string()
 }
 
-pub fn format_date(ms: i64) -> String {
-    local_from_ms(ms).format("%d/%m/%Y").to_string()
-}
-
 pub fn format_time(ms: i64) -> String {
     local_from_ms(ms).format("%H:%M").to_string()
 }
@@ -54,12 +50,16 @@ pub fn return_deadline(created_at: i64, days: i64) -> i64 {
     created_at + days.clamp(0, 3650) * 24 * 60 * 60 * 1000
 }
 
-/// Compare the last seen timestamp with now and report large clock jumps.
+/// Report clock tampering only when time moved backwards by more than 60s.
+/// Forward elapsed time between launches is normal and never an anomaly.
 pub fn detect_clock_anomaly(last_seen: Option<i64>, now: i64) -> Option<String> {
     let last = last_seen?;
     let delta = now - last;
-    if delta.abs() > 5 * 60 * 1000 {
-        Some(format!("clock moved by {delta} ms since last launch"))
+    if delta < -60_000 {
+        Some(format!(
+            "clock moved backwards by {} ms since last recorded activity",
+            -delta
+        ))
     } else {
         None
     }
@@ -80,4 +80,22 @@ pub fn parse_date_start(input: &str) -> AppResult<i64> {
 pub fn parse_date_end(input: &str) -> AppResult<i64> {
     let start = parse_date_start(input)?;
     Ok(start + 24 * 60 * 60 * 1000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::detect_clock_anomaly;
+
+    #[test]
+    fn clock_anomaly_ignores_forward_time_and_detects_backward_jumps() {
+        let t0 = 1_700_000_000_000i64;
+        assert!(detect_clock_anomaly(None, t0).is_none());
+        // Forward elapsed time between launches is normal, never an anomaly.
+        assert!(detect_clock_anomaly(Some(t0), t0 + 10 * 60 * 1000).is_none());
+        assert!(detect_clock_anomaly(Some(t0), t0 + 86_400_000).is_none());
+        // Small backward jitter within 60s is tolerated.
+        assert!(detect_clock_anomaly(Some(t0), t0 - 30_000).is_none());
+        // Backward jumps beyond 60s are flagged.
+        assert!(detect_clock_anomaly(Some(t0), t0 - 2 * 60 * 1000).is_some());
+    }
 }

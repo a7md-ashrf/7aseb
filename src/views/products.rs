@@ -9,6 +9,8 @@ use crate::domain::product::{NewProduct, Product, ProductEdit};
 use crate::routes::Route;
 use crate::services::{catalog, services};
 
+const LOGO: Asset = asset!("/assets/7-logo.png");
+
 #[derive(Clone, PartialEq)]
 struct Draft {
     name: String,
@@ -309,7 +311,7 @@ pub fn ProductsPage() -> Element {
                                                                     if let Some(image) = product.image_data_url.clone() {
                                                                         img { src: "{image}", alt: "{product.name}" }
                                                                     } else {
-                                                                        span { class: "thumb-letter", "{product.name.chars().next().unwrap_or('7')}" }
+                                                                        img { src: LOGO, alt: "{product.name}", class: "product-placeholder-logo" }
                                                                     }
                                                                 }
                                                                 div {
@@ -417,9 +419,14 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
     });
     let mut error = use_signal(|| Option::<String>::None);
     let mut busy = use_signal(|| false);
-    let categories = catalog::list_categories(&services().db, true).unwrap_or_default();
+    let current_category_id = existing.as_ref().and_then(|product| product.category_id);
+    let categories: Vec<_> = catalog::list_categories(&services().db, true)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|category| category.is_active || Some(category.id) == current_category_id)
+        .collect();
 
-    let mut select_image = move |_| {
+    let select_image = move |_| {
         let file = rfd::FileDialog::new()
             .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
             .pick_file();
@@ -748,7 +755,7 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                             img { src: "{preview}", alt: "{tr(\"image\")}" }
                         } else {
                             div { class: "image-placeholder",
-                                span { class: "thumb-letter large", "7" }
+                                img { src: LOGO, alt: "{tr(\"image\")}", class: "product-placeholder-logo large" }
                                 span { class: "muted small", "{tr(\"no_image\")}" }
                             }
                         }

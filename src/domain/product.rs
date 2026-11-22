@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-use crate::domain::money::Money;
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Category {
     pub id: i64,
@@ -36,14 +34,6 @@ pub struct Product {
 impl Product {
     pub fn effective_price_minor(&self) -> i64 {
         self.discount_price_minor.unwrap_or(self.price_minor)
-    }
-
-    pub fn effective_price(&self) -> Money {
-        Money(self.effective_price_minor())
-    }
-
-    pub fn discount_per_unit_minor(&self) -> i64 {
-        (self.price_minor - self.effective_price_minor()).max(0)
     }
 
     pub fn is_low_stock(&self) -> bool {

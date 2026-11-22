@@ -9,6 +9,7 @@ use crate::data::returns::ReturnFilter;
 use crate::domain::returns::Return;
 use crate::domain::sale::{PaymentMethod, Sale, SaleStatus};
 use crate::domain::shift::ShiftSummary;
+use crate::i18n::sale_status_key as status_key;
 use crate::platform::clock::format_datetime;
 use crate::services::{catalog, reports, services};
 
@@ -20,14 +21,6 @@ struct ReportData {
     profit_minor: i64,
     gross_minor: i64,
     refunds_minor: i64,
-}
-
-fn status_key(status: SaleStatus) -> &'static str {
-    match status {
-        SaleStatus::Completed => "sale_status.completed",
-        SaleStatus::PartiallyRefunded => "sale_status.partially_refunded",
-        SaleStatus::FullyRefunded => "sale_status.fully_refunded",
-    }
 }
 
 fn status_tone(status: SaleStatus) -> &'static str {

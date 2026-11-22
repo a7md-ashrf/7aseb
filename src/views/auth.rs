@@ -90,6 +90,7 @@ pub fn SetupForm() -> Element {
             }
             form {
                 class: "stack",
+                "data-testid": "setup-form",
                 onsubmit: move |event| {
                     event.prevent_default();
                     submit(());
@@ -248,6 +249,7 @@ pub fn LoginForm() -> Element {
     let navigator = use_navigator();
     let lang = state.lang();
     let tr = move |key: &str| t(lang, key);
+    let cash_drawer = state.settings.read().cash_drawer_enabled;
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
     let mut opening_float = use_signal(|| "0.00".to_string());
@@ -261,9 +263,14 @@ pub fn LoginForm() -> Element {
     let mut do_login = move || {
         error.set(None);
         approval_error.set(None);
-        let Some(float) = parse_amount(&opening_float.read()) else {
-            error.set(Some(tr("error.invalid_amount").to_string()));
-            return;
+        let float_minor = if cash_drawer {
+            let Some(float) = parse_amount(&opening_float.read()) else {
+                error.set(Some(tr("error.invalid_amount").to_string()));
+                return;
+            };
+            float.minor()
+        } else {
+            0
         };
         let services = services();
         let result = auth::login(
@@ -271,7 +278,7 @@ pub fn LoginForm() -> Element {
             services.hasher.as_ref(),
             &username.read(),
             &password.read(),
-            float.minor(),
+            float_minor,
         );
         apply_login_result(state, navigator, result, error, active_shift, lang);
     };
@@ -289,16 +296,21 @@ pub fn LoginForm() -> Element {
             Ok(_) => {
                 active_shift.set(None);
                 approval_password.set(String::new());
-                let Some(float) = parse_amount(&opening_float.read()) else {
-                    error.set(Some(tr("error.invalid_amount").to_string()));
-                    return;
+                let float_minor = if cash_drawer {
+                    let Some(float) = parse_amount(&opening_float.read()) else {
+                        error.set(Some(tr("error.invalid_amount").to_string()));
+                        return;
+                    };
+                    float.minor()
+                } else {
+                    0
                 };
                 let result = auth::login(
                     &services.db,
                     services.hasher.as_ref(),
                     &username.read(),
                     &password.read(),
-                    float.minor(),
+                    float_minor,
                 );
                 apply_login_result(state, navigator, result, error, active_shift, lang);
             }
@@ -316,6 +328,7 @@ pub fn LoginForm() -> Element {
             }
             form {
                 class: "stack",
+                "data-testid": "login-form",
                 onsubmit: move |event| {
                     event.prevent_default();
                     do_login();
@@ -350,16 +363,18 @@ pub fn LoginForm() -> Element {
                         }
                     }
                 }
-                label { class: "field",
-                    span { "{tr(\"opening_float\")}" }
-                    input {
-                        r#type: "text",
-                        inputmode: "decimal",
-                        dir: "ltr",
-                        value: "{opening_float}",
-                        oninput: move |event| opening_float.set(event.value()),
+                if cash_drawer {
+                    label { class: "field",
+                        span { "{tr(\"opening_float\")}" }
+                        input {
+                            r#type: "text",
+                            inputmode: "decimal",
+                            dir: "ltr",
+                            value: "{opening_float}",
+                            oninput: move |event| opening_float.set(event.value()),
+                        }
+                        small { class: "field-hint", "{tr(\"opening_float_hint\")}" }
                     }
-                    small { class: "field-hint", "{tr(\"opening_float_hint\")}" }
                 }
                 FieldError { message: error.read().clone() }
                 button { class: "btn btn-primary btn-block btn-lg", r#type: "submit", "{tr(\"login_button\")}" }

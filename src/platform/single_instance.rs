@@ -53,26 +53,3 @@ impl Drop for InstanceLock {
         let _ = self.file.unlock();
     }
 }
-
-/// Used by tests to verify that a second acquisition fails.
-pub fn probe_lock(path: &std::path::Path) -> bool {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let Ok(file) = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(path)
-    else {
-        return false;
-    };
-    match file.try_lock_exclusive() {
-        Ok(()) => {
-            let _ = file.unlock();
-            true
-        }
-        Err(_) => false,
-    }
-}

@@ -26,20 +26,6 @@ impl Language {
             Language::En => "ltr",
         }
     }
-
-    pub fn toggled(self) -> Self {
-        match self {
-            Language::Ar => Language::En,
-            Language::En => Language::Ar,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Language::Ar => "English",
-            Language::En => "العربية",
-        }
-    }
 }
 
 /// Translate a UI key. Unknown keys return the key so missing text is obvious.
@@ -61,6 +47,11 @@ fn ar(key: &str) -> &'static str {
         "app_tagline" => "نقطة بيع عربية، سريعة وآمنة",
         "login" => "تسجيل الدخول",
         "login_button" => "دخول",
+        "login_title" => "تسجيل الدخول إلى حاسب",
+        "auth_point_sell" => "بيع سريع بالباركود وبحث عربي ذكي",
+        "partial_refund" => "مرتجعات جزئية وكاملة مع سجل مخزون دقيق",
+        "change_password_title" => "تغيير كلمة المرور الإلزامي",
+        "unexpected_error" => "حدث خطأ غير متوقع",
         "setup" => "إنشاء حساب المدير",
         "setup_title" => "مرحباً بك في حاسب",
         "setup_subtitle" => "أنشئ حساب المدير الأول للبدء. لا توجد حسابات افتراضية.",
@@ -361,6 +352,7 @@ fn ar(key: &str) -> &'static str {
         "balance_after" => "الرصيد بعد",
         "reference" => "المرجع",
         "reconcile" => "مطابقة السجل",
+        "rebuild_search_index" => "إعادة بناء فهرس البحث",
         "repair_ledger" => "تسوية الفروق",
         "inventory_value_cost" => "قيمة المخزون بالتكلفة",
         "inventory_value_retail" => "قيمة المخزون بالبيع",
@@ -425,6 +417,7 @@ fn ar(key: &str) -> &'static str {
         "require_receipt" => "تطلب فاتورة لإرجاع الكاشير",
         "allow_cashier_returns" => "السماح بإرجاع الكاشير",
         "refund_threshold" => "حد موافقة المدير للمرتجعات (0 = معطل)",
+        "refund_threshold_hint" => "المبالغ الأعلى من هذا الحد تتطلب موافقة المدير (0 = بدون حد)",
         "manager_override" => "السماح بموافقة المدير",
         "auto_lock_minutes" => "قفل تلقائي بعد (دقائق، 0 = معطل)",
         "receipt_prefix" => "بادئة رقم الفاتورة",
@@ -432,7 +425,7 @@ fn ar(key: &str) -> &'static str {
         "receipt_footer" => "تذييل الفاتورة",
         "receipt_width" => "عرض الفاتورة (مم)",
         "tax_enabled" => "تفعيل الضريبة",
-        "tax_rate" => "نسبة الضريبة (basis points)",
+        "tax_rate" => "نسبة الضريبة (%)",
         "tax_inclusive" => "الأسعار شاملة الضريبة",
         "backup_dir" => "مجلد النسخ الاحتياطي",
         "backup_retention" => "عدد النسخ المحفوظة",
@@ -449,6 +442,8 @@ fn ar(key: &str) -> &'static str {
         "safety_copy" => "نسخة الأمان",
         "backup_created" => "تم إنشاء النسخة الاحتياطية",
         "restore_done" => "تمت الاستعادة. أغلق التطبيق وأعد فتحه.",
+        "restart_now" => "إغلاق التطبيق الآن",
+        "restore_requires_restart" => "تمت استعادة قاعدة البيانات بنجاح. يُفضّل إعادة تشغيل التطبيق.",
         "no_backups" => "لا توجد نسخ احتياطية",
         "settings_saved" => "تم حفظ الإعدادات",
         "settings_hint" => {
@@ -502,6 +497,7 @@ fn ar(key: &str) -> &'static str {
         "error.password_short" => "كلمة المرور يجب أن تكون 8 أحرف على الأقل",
         "error.password_long" => "كلمة المرور طويلة جداً (128 حرفاً كحد أقصى)",
         "error.password_mismatch" => "كلمتا المرور غير متطابقتين",
+        "error.password_same_as_old" => "كلمة المرور الجديدة يجب أن تختلف عن كلمة المرور المؤقتة",
         "error.setup_completed" => "تم إعداد النظام بالفعل. استخدم شاشة الدخول.",
         "error.user_missing" => "المستخدم غير موجود",
         "error.database" => "حدث خطأ في قاعدة البيانات",
@@ -526,6 +522,7 @@ fn ar(key: &str) -> &'static str {
         "error.category_exists" => "التصنيف موجود بالفعل",
         "error.category_missing" => "التصنيف غير موجود",
         "error.category_has_products" => "لا يمكن تعطيل تصنيف يحتوي منتجات نشطة",
+        "error.category_inactive" => "لا يمكن ربط منتج نشط بتصنيف معطل",
         "error.insufficient_stock" => "المخزون غير كافٍ",
         "error.product_inactive" => "المنتج غير نشط",
         "error.stock_no_change" => "لا يوجد تغيير في المخزون",
@@ -648,6 +645,11 @@ fn en(key: &str) -> &'static str {
         "app_tagline" => "A fast, safe Arabic point of sale",
         "login" => "Sign in",
         "login_button" => "Sign in",
+        "login_title" => "Sign in to 7aseb",
+        "auth_point_sell" => "Fast barcode checkout & smart Arabic search",
+        "partial_refund" => "Partial & full returns with accurate stock ledger",
+        "change_password_title" => "Mandatory password change",
+        "unexpected_error" => "An unexpected error occurred",
         "setup" => "Create admin account",
         "setup_title" => "Welcome to 7aseb",
         "setup_subtitle" => "Create the first administrator account to get started. There are no default accounts.",
@@ -694,6 +696,7 @@ fn en(key: &str) -> &'static str {
         "change" => "Change",
         "cash" => "Cash",
         "card" => "Card",
+        "payment_method" => "Payment method",
         "pay" => "Pay",
         "complete" => "Complete",
         "reason" => "Reason",
@@ -926,6 +929,7 @@ fn en(key: &str) -> &'static str {
         "balance_after" => "Balance after",
         "reference" => "Reference",
         "reconcile" => "Reconcile ledger",
+        "rebuild_search_index" => "Rebuild search index",
         "repair_ledger" => "Repair differences",
         "inventory_value_cost" => "Inventory value at cost",
         "inventory_value_retail" => "Inventory value at retail",
@@ -985,6 +989,7 @@ fn en(key: &str) -> &'static str {
         "require_receipt" => "Require receipt for cashier returns",
         "allow_cashier_returns" => "Allow cashier returns",
         "refund_threshold" => "Manager approval threshold (0 = disabled)",
+        "refund_threshold_hint" => "Refunds above this amount require manager approval (0 = disabled)",
         "manager_override" => "Allow manager approval",
         "auto_lock_minutes" => "Auto-lock after (minutes, 0 = off)",
         "receipt_prefix" => "Receipt number prefix",
@@ -992,7 +997,7 @@ fn en(key: &str) -> &'static str {
         "receipt_footer" => "Receipt footer",
         "receipt_width" => "Receipt width (mm)",
         "tax_enabled" => "Enable tax",
-        "tax_rate" => "Tax rate (basis points)",
+        "tax_rate" => "Tax rate (%)",
         "tax_inclusive" => "Prices include tax",
         "backup_dir" => "Backup folder",
         "backup_retention" => "Backups to keep",
@@ -1007,6 +1012,8 @@ fn en(key: &str) -> &'static str {
         "safety_copy" => "Safety copy",
         "backup_created" => "Backup created",
         "restore_done" => "Restore complete. Close and reopen the app.",
+        "restart_now" => "Close app now",
+        "restore_requires_restart" => "Database restored successfully. Please restart the application.",
         "no_backups" => "No backups",
         "settings_saved" => "Settings saved",
         "settings_hint" => "Changes apply to new sales only for return-policy and tax settings.",
@@ -1057,6 +1064,7 @@ fn en(key: &str) -> &'static str {
         "error.password_short" => "Password must be at least 8 characters",
         "error.password_long" => "Password is too long (max 128)",
         "error.password_mismatch" => "Passwords do not match",
+        "error.password_same_as_old" => "New password must differ from the temporary password",
         "error.setup_completed" => "Setup is already complete. Use the sign-in screen.",
         "error.user_missing" => "User not found",
         "error.database" => "A database error occurred",
@@ -1081,13 +1089,16 @@ fn en(key: &str) -> &'static str {
         "error.category_exists" => "Category already exists",
         "error.category_missing" => "Category not found",
         "error.category_has_products" => "A category with active products cannot be deactivated",
+        "error.category_inactive" => "Cannot assign an active product to an inactive category",
         "error.insufficient_stock" => "Not enough stock",
         "error.product_inactive" => "Product is inactive",
         "error.stock_no_change" => "No stock change",
         "error.reason_required" => "Reason is required",
         "error.shift_missing" => "Shift not found",
+        "error.shift_not_open" => "Shift is not open",
         "error.shift_mismatch" => "The current shift does not match this action",
         "error.sale_missing" => "Sale not found",
+        "error.sale_not_found" => "Receipt not found",
         "error.sale_fully_refunded" => "This sale is fully refunded",
         "error.return_quantity" => "Quantity exceeds the returnable amount",
         "error.return_no_items" => "Select at least one item to return",
@@ -1098,6 +1109,7 @@ fn en(key: &str) -> &'static str {
         "error.approval_disabled" => "Manager approval is disabled",
         "error.forbidden" => "You do not have permission for this action",
         "error.cash_insufficient" => "Cash received is less than the total",
+        "error.total_positive" => "Total must be greater than zero",
         "error.cart_empty" => "Cart is empty",
         "error.cart_changed" => "Prices or stock changed. Review the cart before paying.",
         "error.quantity_positive" => "Quantity must be greater than zero",
@@ -1210,5 +1222,40 @@ pub fn movement_key(movement: crate::data::stock::MovementType) -> &'static str 
         MovementType::Adjustment => "movement.adjustment",
         MovementType::Stocktake => "movement.stocktake",
         MovementType::Damage => "movement.damage",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{t, Language};
+
+    #[test]
+    fn i18n_keys_are_complete_in_arabic_and_english() {
+        let keys = [
+            "login_title",
+            "auth_point_sell",
+            "partial_refund",
+            "change_password_title",
+            "unexpected_error",
+            "refund_threshold_hint",
+            "restart_now",
+            "restore_requires_restart",
+            "rebuild_search_index",
+            "error.password_same_as_old",
+            "error.category_inactive",
+            "payment_method",
+            "error.shift_not_open",
+            "error.sale_not_found",
+            "error.total_positive",
+            "tax_rate",
+            "auth_events",
+        ];
+        for key in keys {
+            for lang in [Language::Ar, Language::En] {
+                let value = t(lang, key);
+                assert!(!value.is_empty(), "empty translation for {key} ({lang:?})");
+                assert_ne!(value, key, "untranslated key {key} ({lang:?})");
+            }
+        }
     }
 }

@@ -7,7 +7,7 @@ use crate::domain::errors::{AppError, AppResult};
 use crate::domain::returns::Return;
 use crate::domain::sale::{PaymentMethod, Sale, SaleStatus};
 use crate::domain::shift::{Shift, ShiftSummary};
-use crate::domain::user::{Actor, Role, User};
+use crate::domain::user::{Actor, User};
 use crate::platform::clock::{day_range_utc, format_datetime, now_ms};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -164,14 +164,6 @@ pub fn users_for_filter(actor: &Actor, db: &Db) -> AppResult<Vec<User>> {
     actor.require_admin()?;
     let conn = db.lock()?;
     users::list(&conn)
-}
-
-pub fn shift_list(actor: &Actor, db: &Db, limit: i64) -> AppResult<Vec<Shift>> {
-    if actor.role == Role::Admin {
-        crate::services::shifts::history_admin(db, actor, limit)
-    } else {
-        crate::services::shifts::history_for_user(db, actor, limit)
-    }
 }
 
 // ---------------------------------------------------------------------------

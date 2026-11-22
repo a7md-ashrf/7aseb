@@ -1,7 +1,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::errors::{AppError, AppResult};
-use crate::domain::user::{Role, User};
+use crate::domain::user::{Actor, Role, User};
 
 const USER_COLUMNS: &str = "id, username, display_name, role, is_active, must_change_password, \
      created_at, last_login_at, locked_until";
@@ -44,6 +44,21 @@ pub fn list(conn: &Connection) -> AppResult<Vec<User>> {
 pub fn count_users(conn: &Connection) -> AppResult<i64> {
     conn.query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
         .map_err(AppError::from)
+}
+
+/// Verify an in-memory `Actor` against the database: the user must exist,
+/// be active, and (when required) still hold the admin role. Rejects stale
+/// actors whose user was deactivated or demoted after the session started.
+pub fn verify_actor(conn: &Connection, actor: &Actor, require_admin: bool) -> AppResult<User> {
+    let user =
+        find_by_id(conn, actor.user_id)?.ok_or_else(|| AppError::new("error.forbidden"))?;
+    if !user.is_active {
+        return Err(AppError::new("auth.inactive"));
+    }
+    if require_admin && user.role != Role::Admin {
+        return Err(AppError::new("error.forbidden"));
+    }
+    Ok(user)
 }
 
 pub fn count_active_admins(conn: &Connection) -> AppResult<i64> {
@@ -220,12 +235,6 @@ pub fn consume_recovery_code(conn: &Connection, code_id: i64, now: i64) -> AppRe
 // ---------------------------------------------------------------------------
 // Login throttling
 // ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ThrottleState {
-    Open,
-    Locked,
-}
 
 pub struct Throttle {
     pub failed_count: i64,

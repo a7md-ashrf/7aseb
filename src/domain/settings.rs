@@ -204,14 +204,22 @@ impl Settings {
         map
     }
 
-    pub fn default_return_policy(&self) -> String {
+    /// Return policy text for a receipt: the custom text when set, otherwise
+    /// a localized default using the given (possibly snapshotted) window.
+    pub fn return_policy_for(&self, window_days: i64, lang: crate::i18n::Language) -> String {
         if !self.return_policy_text.trim().is_empty() {
             return self.return_policy_text.trim().to_string();
         }
-        format!(
-            "يمكن الإرجاع خلال {} يوم من تاريخ الشراء بفاتورة أصلية.",
-            self.return_window_days
-        )
+        match lang {
+            crate::i18n::Language::Ar => format!(
+                "يمكن الإرجاع خلال {} يوم من تاريخ الشراء بفاتورة أصلية.",
+                window_days
+            ),
+            crate::i18n::Language::En => format!(
+                "Returns accepted within {} days of purchase with the original receipt.",
+                window_days
+            ),
+        }
     }
 }
 
@@ -235,9 +243,11 @@ mod tests {
 
     #[test]
     fn round_trips_through_map() {
-        let mut settings = Settings::default();
-        settings.return_window_days = 7;
-        settings.tax_enabled = true;
+        let settings = Settings {
+            return_window_days: 7,
+            tax_enabled: true,
+            ..Settings::default()
+        };
         let map = settings.as_map();
         let parsed = Settings::from_map(&map);
         assert_eq!(parsed.return_window_days, 7);

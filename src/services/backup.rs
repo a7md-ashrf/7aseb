@@ -169,7 +169,7 @@ pub fn restore(
     backup_path: &Path,
     current_password: &str,
 ) -> AppResult<PathBuf> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     crate::services::auth::require_current_password(db, hasher, actor.user_id, current_password)?;
     db_mod::validate_backup_file(backup_path)?;
 

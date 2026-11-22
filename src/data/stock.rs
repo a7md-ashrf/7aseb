@@ -1,8 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::errors::{AppError, AppResult};
-use crate::domain::shift::Shift;
-use crate::domain::user::Role;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MovementType {
@@ -116,6 +114,27 @@ pub fn write_movement(
     Ok(new_balance)
 }
 
+/// Sync the cached stock balance to an authoritative value without writing a
+/// ledger movement. Only for ledger repair, where `stock_movements` is the
+/// source of truth and the cache must be brought in line with it.
+pub fn sync_cached_stock(
+    conn: &Connection,
+    product_id: i64,
+    new_stock: i64,
+    now: i64,
+) -> AppResult<()> {
+    let changed = conn
+        .execute(
+            "UPDATE products SET stock_qty = ?1, updated_at = ?2 WHERE id = ?3",
+            params![new_stock, now, product_id],
+        )
+        .map_err(AppError::from)?;
+    if changed != 1 {
+        return Err(AppError::new("error.product_missing"));
+    }
+    Ok(())
+}
+
 fn map_movement(row: &rusqlite::Row<'_>) -> rusqlite::Result<StockMovement> {
     Ok(StockMovement {
         id: row.get(0)?,
@@ -199,25 +218,4 @@ pub fn ledger_mismatches(conn: &Connection) -> AppResult<Vec<LedgerMismatch>> {
         })
         .map_err(AppError::from)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
-}
-
-/// Actor information used by callers that only have a role.
-pub fn actor_name(conn: &Connection, actor_id: i64) -> AppResult<String> {
-    conn.query_row(
-        "SELECT display_name FROM users WHERE id = ?1",
-        [actor_id],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(AppError::from)?
-    .ok_or_else(|| AppError::new("error.user_missing"))
-}
-
-pub fn display_role(role: &str) -> Role {
-    Role::parse(role)
-}
-
-/// Convenience for services that need to know if a shift is open.
-pub fn open_shift_exists(conn: &Connection) -> AppResult<Option<Shift>> {
-    crate::data::shifts::current_open(conn)
 }

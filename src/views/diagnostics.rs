@@ -51,7 +51,7 @@ pub fn DiagnosticsPage() -> Element {
                         class: "btn btn-secondary",
                         r#type: "button",
                         onclick: move |_| rebuild(),
-                        "{tr(\"reconcile\")}"
+                        "{tr(\"rebuild_search_index\")}"
                     }
                     button {
                         class: "btn btn-primary",

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::data::db::Db;
 use crate::data::returns::ReturnFilter;
-use crate::data::sales::{self as sales_repo, SaleFilter};
+use crate::data::sales::SaleFilter;
 use crate::data::stock::MovementType;
 use crate::data::{audit, receipts, returns as returns_repo, sales, shifts, stock};
 use crate::domain::errors::{AppError, AppResult};
@@ -137,6 +137,8 @@ pub fn create_return(
     let business = business_date(now);
 
     db.txn(|tx| {
+        crate::data::db::touch_last_seen(tx, now)?;
+        shifts::touch(tx, shift_id, now)?;
         let sale = sales::find_by_id(tx, request.sale_id)?
             .ok_or_else(|| AppError::new("error.sale_not_found"))?;
         if !actor.role.is_admin() && settings.require_receipt_for_cashier_return {
@@ -322,45 +324,4 @@ pub fn detail(actor: &Actor, db: &Db, return_id: i64) -> AppResult<ReturnDetail>
         return Err(AppError::new("error.forbidden"));
     }
     returns_repo::detail(&conn, return_id)?.ok_or_else(|| AppError::new("error.return_missing"))
-}
-
-pub fn find_by_no(actor: &Actor, db: &Db, return_no: &str) -> AppResult<ReturnDetail> {
-    let conn = db.lock()?;
-    let ret = returns_repo::find_by_no(&conn, return_no)?
-        .ok_or_else(|| AppError::new("error.return_missing"))?;
-    if !actor.role.is_admin() && ret.processed_by != actor.user_id {
-        return Err(AppError::new("error.forbidden"));
-    }
-    returns_repo::detail(&conn, ret.id)?.ok_or_else(|| AppError::new("error.return_missing"))
-}
-
-/// Close any open shift for a user after a password reset, used by admin flows.
-pub fn end_shift_after_reset(db: &Db, user_id: i64, actor_id: i64) -> AppResult<()> {
-    let conn = db.lock()?;
-    let now = now_ms();
-    if let Some(open) = shifts::current_open(&conn)? {
-        if open.user_id == user_id {
-            let _ = crate::services::auth::close_user_shift(
-                &conn,
-                user_id,
-                actor_id,
-                crate::domain::shift::END_REASON_PASSWORD_RESET,
-                "أُنهيت الوردية بعد إعادة تعيين كلمة المرور",
-                now,
-            )?;
-        }
-    }
-    Ok(())
-}
-
-/// Compatibility wrapper used by report views.
-pub fn sales_for_return(
-    conn: &rusqlite::Connection,
-    receipt: &str,
-) -> AppResult<Option<SaleDetail>> {
-    let Some(sale) = sales_repo::find_by_receipt(conn, receipt)? else {
-        return Ok(None);
-    };
-    let items = sales_repo::items(conn, sale.id)?;
-    Ok(Some(SaleDetail { sale, items }))
 }

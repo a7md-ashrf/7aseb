@@ -27,3 +27,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 [features]
 default = ["desktop"]
 desktop = ["dioxus/desktop"]
+
+[dev-dependencies]
+dioxus-ssr = "0.7.1"

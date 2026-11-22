@@ -15,6 +15,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0002_seed_settings",
         include_str!("migrations/0002_seed_settings.sql"),
     ),
+    (
+        "0003_hardening_triggers",
+        include_str!("migrations/0003_hardening_triggers.sql"),
+    ),
 ];
 
 /// Thread-safe handle to the single local SQLite connection.
@@ -67,6 +71,7 @@ impl Db {
     }
 
     /// In-memory database used by tests.
+    #[cfg(test)]
     pub fn open_in_memory() -> AppResult<Self> {
         let conn = Connection::open_in_memory().map_err(AppError::from)?;
         prepare_connection(&conn)?;
@@ -76,10 +81,6 @@ impl Db {
             conn: Arc::new(Mutex::new(conn)),
             path: PathBuf::from(":memory:"),
         })
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
     }
 
     pub fn lock(&self) -> AppResult<MutexGuard<'_, Connection>> {
@@ -130,12 +131,6 @@ impl Db {
         .map_err(AppError::from)
     }
 
-    pub fn integrity_check(&self) -> AppResult<String> {
-        let conn = self.lock()?;
-        conn.query_row("PRAGMA quick_check", [], |row| row.get(0))
-            .map_err(AppError::from)
-    }
-
     /// Copy the live database into `destination` using the SQLite backup API.
     pub fn backup_to(&self, destination: &Path) -> AppResult<()> {
         if let Some(parent) = destination.parent() {
@@ -154,6 +149,19 @@ impl Db {
             .map_err(AppError::from)?;
         Ok(())
     }
+}
+
+/// Monotonically advance the `last_seen_at` activity marker. Never moves it
+/// backwards, so a rolled-back system clock cannot erase recorded activity.
+pub fn touch_last_seen(conn: &Connection, now: i64) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO app_meta(key, value) VALUES ('last_seen_at', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value
+         WHERE CAST(app_meta.value AS INTEGER) < CAST(excluded.value AS INTEGER)",
+        [now],
+    )
+    .map_err(AppError::from)?;
+    Ok(())
 }
 
 fn prepare_connection(conn: &Connection) -> AppResult<()> {

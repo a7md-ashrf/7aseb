@@ -6,6 +6,7 @@ use crate::components::ui::{
 };
 use crate::domain::shift::ShiftSummary;
 use crate::platform::clock::format_datetime;
+use crate::routes::Route;
 use crate::services::{services, shifts};
 
 fn duration_label(started_at: i64, ended_at: Option<i64>) -> String {
@@ -23,6 +24,7 @@ fn duration_label(started_at: i64, ended_at: Option<i64>) -> String {
 #[component]
 pub fn ShiftPage() -> Element {
     let mut state = use_context::<AppState>();
+    let navigator = use_navigator();
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let symbol = state.settings.read().currency_symbol.clone();
@@ -120,7 +122,10 @@ pub fn ShiftPage() -> Element {
             Ok(_) => {
                 show_close.set(false);
                 state.ok("shift_ended");
-                state.sign_out();
+                // The shift is already closed in the DB; only clear memory
+                // state so close_current_shift is not called a second time.
+                state.clear_session();
+                navigator.push(Route::Login {});
             }
             Err(failure) => error.set(Some(tr(&failure.key).to_string())),
         }
@@ -365,14 +370,14 @@ fn ShiftDetail(
                     span { class: "muted small", "{tr(\"expected_cash\")}" }
                     MoneyText { minor: summary.expected_cash_minor, symbol: symbol.clone() }
                     p { class: "muted small", "{tr(\"opening_float_hint\")}" }
-                    if cash_drawer {
-                        button {
-                            class: "btn btn-danger btn-block",
-                            r#type: "button",
-                            onclick: move |_| on_close.call(()),
-                            "{tr(\"end_shift\")}"
-                        }
-                    } else {
+                    button {
+                        class: "btn btn-danger btn-block",
+                        r#type: "button",
+                        "data-testid": "end-shift-btn",
+                        onclick: move |_| on_close.call(()),
+                        "{tr(\"end_shift\")}"
+                    }
+                    if !cash_drawer {
                         p { class: "muted small", "{tr(\"shift_incomplete\")}" }
                     }
                 }

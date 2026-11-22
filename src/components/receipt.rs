@@ -25,8 +25,12 @@ pub fn ReceiptView(data: ReceiptData, #[props(default)] print_area: bool) -> Ele
     } else {
         "receipt"
     };
+    let policy_window_days = match &data {
+        ReceiptData::Sale(detail) => detail.sale.return_window_days,
+        ReceiptData::Refund(_) => settings.return_window_days,
+    };
     rsx! {
-        div { class, dir: "{dir}", lang: lang.code(),
+        div { class, dir: "{dir}", lang: lang.code(), style: "width: {settings.receipt_width_mm}mm;", "data-testid": "receipt-view",
             div { class: "receipt-store",
                 if !settings.store_name.trim().is_empty() {
                     h2 { "{settings.store_name}" }
@@ -55,7 +59,7 @@ pub fn ReceiptView(data: ReceiptData, #[props(default)] print_area: bool) -> Ele
                 },
             }
             div { class: "receipt-policy",
-                p { "{settings.default_return_policy()}" }
+                p { "{settings.return_policy_for(policy_window_days, lang)}" }
             }
             if !settings.receipt_footer.trim().is_empty() {
                 p { class: "receipt-footer", "{settings.receipt_footer}" }
@@ -194,7 +198,7 @@ pub fn ReceiptModal(data: ReceiptData, on_close: EventHandler<()>) -> Element {
                     class: "btn btn-primary",
                     r#type: "button",
                     onclick: move |_| {
-                        let _ = document::eval("window.print();");
+                        crate::platform::print::print();
                     },
                     "{t(\"print_receipt\")}"
                 }
@@ -202,9 +206,4 @@ pub fn ReceiptModal(data: ReceiptData, on_close: EventHandler<()>) -> Element {
             ReceiptView { data: data.clone(), print_area: true }
         }
     }
-}
-
-/// Re-export used by sale views to print without a modal.
-pub fn print_now() {
-    let _ = document::eval("window.print();");
 }

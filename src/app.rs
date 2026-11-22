@@ -13,7 +13,6 @@ use crate::services::{auth, services, settings as settings_service};
 pub enum ToastKind {
     Success,
     Error,
-    Info,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +44,25 @@ impl AppState {
         Self {
             has_users: Signal::new(startup.has_users),
             settings: Signal::new(startup.settings.clone()),
+            language: Signal::new(language),
+            session: Signal::new(None),
+            pending_user: Signal::new(None),
+            locked: Signal::new(false),
+            toast: Signal::new(None),
+            last_activity: Signal::new(now_ms()),
+            cart: Signal::new(Cart::default()),
+            held_sales: Signal::new(Vec::new()),
+        }
+    }
+
+    /// Build an `AppState` for `VirtualDom` component tests without touching
+    /// the global `Services` singleton (which panics when uninitialized).
+    #[cfg(test)]
+    pub fn new_for_test(settings: Settings, has_users: bool) -> Self {
+        let language = Language::from_code(&settings.language);
+        Self {
+            has_users: Signal::new(has_users),
+            settings: Signal::new(settings),
             language: Signal::new(language),
             session: Signal::new(None),
             pending_user: Signal::new(None),
@@ -90,17 +108,27 @@ impl AppState {
         self.last_activity.set(now_ms());
     }
 
+    /// Lock the screen and record a `"lock"` auth event for the signed-in user.
+    pub fn lock_screen(&mut self) {
+        self.locked.set(true);
+        self.touch();
+        if let Some(user) = self.user() {
+            let _ = auth::lock(&services().db, user.id);
+        }
+    }
+
+    /// Clear in-memory session state without touching the database.
+    pub fn clear_session(&mut self) {
+        self.session.set(None);
+        self.pending_user.set(None);
+        self.locked.set(false);
+        self.cart.set(Cart::default());
+        self.held_sales.set(Vec::new());
+    }
+
     pub fn ok(&mut self, key: &str) {
         self.toast.set(Some(Toast {
             kind: ToastKind::Success,
-            key: key.to_string(),
-            detail: None,
-        }));
-    }
-
-    pub fn info(&mut self, key: &str) {
-        self.toast.set(Some(Toast {
-            kind: ToastKind::Info,
             key: key.to_string(),
             detail: None,
         }));
@@ -155,9 +183,6 @@ impl AppState {
                 );
             }
         }
-        self.session.set(None);
-        self.locked.set(false);
-        self.cart.set(Cart::default());
-        self.held_sales.set(Vec::new());
+        self.clear_session();
     }
 }

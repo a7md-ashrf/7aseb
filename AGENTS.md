@@ -6,6 +6,10 @@ Project skills live in .opencode/skills/. Load them with the skill tool:
 Always record new conventions and commands here, and decisions and remaining work in TASKS.md.
 
 ## Verification & Gotchas
-- `src/main.rs:1` has `#![allow(dead_code, unused, unreachable_code)]`; run `cargo clippy -q -- --force-warn dead_code --force-warn unused --force-warn unreachable_code` to surface real dead code and unused items.
-- For `VirtualDom` component render tests (Rung 3), do not call `AppState::new()` directly (it panics if the `GLOBAL` `OnceLock<Services>` singleton is uninitialized); provide a manually constructed `AppState` via `use_context_provider`.
-- Full logical, loophole, conflict, and empirical test audit is documented in `docs/MissLogical.md`.
+- The crate-wide `#![allow(dead_code, unused, unreachable_code)]` was REMOVED (ML-21). Gate: `cargo clippy -q --all-targets -- -D warnings` must stay clean. The `--force-warn dead_code --force-warn unused` audit additionally surfaces macro artifacts (component "unused import" warnings, rsx brace lints) that plain clippy suppresses — ignore those, fix real items.
+- `src/routes.rs` has a narrow module-level `#![allow(unreachable_code)]` for the dioxus-router `Routable` derive artifact only; do not widen it.
+- For `VirtualDom` component render tests (Rung 3), use `AppState::new_for_test(settings, has_users)` via `use_context_provider` and assert on `dioxus_ssr::render(&dom)` (dev-dependency). Never call `AppState::new()` in tests (panics on uninitialized `GLOBAL`).
+- Dioxus event handlers that diverge (e.g. `std::process::exit`) need an explicit `-> ()` return annotation or `SpawnIfAsync` fails.
+- Live DB lives at `~/Library/Application Support/7aseb/haseb.sqlite3` (override: `HASEB_DATA_DIR`/`HASEB_DB_PATH`). Deleting the data dir = factory first launch (admin registration). Check `pgrep -fl 7aseb` before touching it.
+- `restore_backup` does NOT re-run migrations on the restored DB; the post-restore modal therefore force-exits the app.
+- Full logical, loophole, conflict, and empirical test audit is documented in `docs/MissLogical.md` (all ML-01–ML-24 implemented; see `docs/TASKS.md` §13).

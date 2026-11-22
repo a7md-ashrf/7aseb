@@ -154,13 +154,6 @@ pub fn items(conn: &Connection, sale_id: i64) -> AppResult<Vec<SaleItem>> {
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
 
-pub fn find_item(conn: &Connection, id: i64) -> AppResult<Option<SaleItem>> {
-    let sql = format!("SELECT {ITEM_COLUMNS} FROM sale_items WHERE id = ?1");
-    conn.query_row(&sql, [id], map_item)
-        .optional()
-        .map_err(AppError::from)
-}
-
 pub fn detail(conn: &Connection, sale_id: i64) -> AppResult<Option<SaleDetail>> {
     let Some(sale) = find_by_id(conn, sale_id)? else {
         return Ok(None);
@@ -268,22 +261,16 @@ pub fn range_totals(conn: &Connection, from: i64, to: i64) -> AppResult<(i64, i6
 pub fn profit_range(conn: &Connection, from: i64, to: i64) -> AppResult<i64> {
     conn.query_row(
         "SELECT COALESCE(SUM(
-            (si.final_amount_minor - si.tax_minor - si.refunded_amount_minor)
-            - ((si.quantity - si.refunded_quantity) * si.cost_snapshot_minor)
+            CASE
+                WHEN si.refunded_quantity >= si.quantity THEN 0
+                ELSE (si.final_amount_minor - si.refunded_amount_minor)
+                     - (((si.tax_minor * (si.quantity - si.refunded_quantity)) + (si.quantity / 2)) / si.quantity)
+                     - ((si.quantity - si.refunded_quantity) * si.cost_snapshot_minor)
+            END
          ), 0)
          FROM sale_items si JOIN sales s ON s.id = si.sale_id
          WHERE s.created_at >= ?1 AND s.created_at < ?2",
         params![from, to],
-        |row| row.get(0),
-    )
-    .map_err(AppError::from)
-}
-
-/// Count completed sales for a shift.
-pub fn count_for_shift(conn: &Connection, shift_id: i64) -> AppResult<i64> {
-    conn.query_row(
-        "SELECT COUNT(*) FROM sales WHERE shift_id = ?1",
-        [shift_id],
         |row| row.get(0),
     )
     .map_err(AppError::from)

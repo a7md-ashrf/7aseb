@@ -3,7 +3,7 @@ use std::io::Cursor;
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, GenericImageView, ImageFormat};
+use image::{GenericImageView, ImageFormat};
 
 use crate::domain::errors::{err_detail, AppError, AppResult};
 
@@ -70,17 +70,4 @@ pub fn read_file(path: &std::path::Path) -> AppResult<Vec<u8>> {
 pub fn data_url(mime: &str, bytes: &[u8]) -> String {
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
     format!("data:{mime};base64,{encoded}")
-}
-
-/// A small decoded thumbnail used by tests and previews.
-#[allow(dead_code)]
-pub fn decode_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    image::load_from_memory(bytes)
-        .ok()
-        .map(|img| img.dimensions())
-}
-
-#[allow(dead_code)]
-pub fn to_dynamic(bytes: &[u8]) -> Option<DynamicImage> {
-    image::load_from_memory(bytes).ok()
 }

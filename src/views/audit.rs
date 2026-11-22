@@ -78,6 +78,27 @@ pub fn AuditPage() -> Element {
         }
     });
 
+    let auth_events = use_resource(move || {
+        let _ = applied.read();
+        async move {
+            let db = services().db.clone();
+            let actor = state.actor();
+            tokio::task::spawn_blocking(move || {
+                let Some(actor) = actor else {
+                    return Ok(Vec::new());
+                };
+                reports::auth_events(&actor, &db, None, 200)
+            })
+            .await
+            .unwrap_or_else(|error| {
+                Err(crate::domain::errors::err_detail(
+                    "error.database",
+                    error.to_string(),
+                ))
+            })
+        }
+    });
+
     let mut apply = move || {
         applied.set(Applied {
             actor_id: *actor_input.read(),
@@ -223,6 +244,44 @@ pub fn AuditPage() -> Element {
                                                             }
                                                         }
                                                     }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            SectionCard {
+                title: tr("auth_events").to_string(),
+                match auth_events() {
+                    None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                    Some(Err(failure)) => rsx! {
+                        EmptyState { title: tr(&failure.key).to_string(), hint: failure.detail.clone() }
+                    },
+                    Some(Ok(items)) => {
+                        if items.is_empty() {
+                            rsx! { EmptyState { title: tr("no_events").to_string() } }
+                        } else {
+                            rsx! {
+                                div { class: "table-wrap",
+                                    table { class: "data-table compact",
+                                        thead {
+                                            tr {
+                                                th { "{tr(\"date_time\")}" }
+                                                th { "{tr(\"username\")}" }
+                                                th { "{tr(\"action\")}" }
+                                            }
+                                        }
+                                        tbody {
+                                            for (id, _user_id, username, event_type, occurred_at) in items.iter().cloned() {
+                                                tr { key: "{id}",
+                                                    td { dir: "ltr", "{format_datetime(occurred_at)}" }
+                                                    td { {username.clone().unwrap_or_else(|| "—".to_string())} }
+                                                    td { span { class: "mono", "{event_type}" } }
                                                 }
                                             }
                                         }

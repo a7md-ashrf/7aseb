@@ -252,7 +252,6 @@ pub fn ToastHost() -> Element {
     let tone = match toast.kind {
         crate::app::ToastKind::Success => "success",
         crate::app::ToastKind::Error => "error",
-        crate::app::ToastKind::Info => "info",
     };
     let message = crate::i18n::t(lang, &toast.key);
     rsx! {

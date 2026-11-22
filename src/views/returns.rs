@@ -12,16 +12,9 @@ use crate::domain::returns::{
     calculate_refund, ManagerCredentials, ReturnDetail, ReturnEligibility, ReturnRequest,
 };
 use crate::domain::sale::{PaymentMethod, Sale, SaleDetail, SaleStatus};
+use crate::i18n::sale_status_key as status_key;
 use crate::platform::clock::format_datetime;
 use crate::services::{returns, services};
-
-fn status_key(status: SaleStatus) -> &'static str {
-    match status {
-        SaleStatus::Completed => "sale_status.completed",
-        SaleStatus::PartiallyRefunded => "sale_status.partially_refunded",
-        SaleStatus::FullyRefunded => "sale_status.fully_refunded",
-    }
-}
 
 fn status_tone(status: SaleStatus) -> &'static str {
     match status {
@@ -893,7 +886,7 @@ fn ReturnsAdminList(refresh: Signal<u32>) -> Element {
                         class: "btn btn-primary",
                         r#type: "button",
                         onclick: move |_| {
-                            let _ = document::eval("window.print();");
+                            crate::platform::print::print();
                         },
                         "{tr(\"print_receipt\")}"
                     }

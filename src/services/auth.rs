@@ -220,31 +220,36 @@ pub fn login(
     Ok(LoginOutcome::LoggedIn(session))
 }
 
-/// Verify credentials of the currently signed-in user without creating anything.
-pub fn verify_password(
-    db: &Db,
-    hasher: &PasswordHasher,
-    user_id: i64,
-    password: &str,
-) -> AppResult<bool> {
-    let conn = db.lock()?;
-    match users::password_hash(&conn, user_id)? {
-        Some(hash) => Ok(hasher.verify(password, &hash)),
-        None => Ok(false),
-    }
-}
-
 pub fn require_current_password(
     db: &Db,
     hasher: &PasswordHasher,
     user_id: i64,
     password: &str,
 ) -> AppResult<()> {
-    if verify_password(db, hasher, user_id, password)? {
-        Ok(())
-    } else {
-        Err(AppError::new("auth.wrong_password"))
+    let now = now_ms();
+    let scope = format!("reauth:{user_id}");
+    let conn = db.lock()?;
+    if users::is_locked(&conn, &scope, now)? {
+        return Err(AppError::new("auth.locked"));
     }
+    let ok = match users::password_hash(&conn, user_id)? {
+        Some(hash) => hasher.verify(password, &hash),
+        None => false,
+    };
+    if ok {
+        users::reset_throttle(&conn, &scope)?;
+        return Ok(());
+    }
+    let locked_until = users::record_throttle_failure(&conn, &scope, now, 5, 60)?;
+    audit::auth_event(
+        &conn,
+        Some(user_id),
+        None,
+        "reauth_failed",
+        Some(serde_json::json!({"locked": locked_until.is_some()})),
+        now,
+    )?;
+    Err(AppError::new("auth.wrong_password"))
 }
 
 /// Complete a forced password change after an admin reset.
@@ -267,6 +272,11 @@ pub fn complete_forced_change(
             users::find_by_id(tx, user_id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
         if !user.must_change_password {
             return Err(AppError::new("error.password_change_not_required"));
+        }
+        let current_hash = users::password_hash(tx, user_id)?
+            .ok_or_else(|| AppError::new("error.user_missing"))?;
+        if hasher.verify(new_password, &current_hash) {
+            return Err(AppError::new("error.password_same_as_old"));
         }
         users::update_password(tx, user_id, &hash, false, now)?;
         audit::auth_event(
@@ -547,6 +557,8 @@ pub fn force_end_active_shift(
     admin_password: &str,
 ) -> AppResult<Shift> {
     let now = now_ms();
+    let settings = crate::services::settings::load(db)?;
+    approvals::require_manager_override_enabled(settings.manager_override_enabled)?;
     let approval = {
         let conn = db.lock()?;
         approvals::verify_manager(
@@ -595,25 +607,28 @@ pub fn lock(db: &Db, user_id: i64) -> AppResult<()> {
 
 pub fn unlock(db: &Db, hasher: &PasswordHasher, user: &User, password: &str) -> AppResult<()> {
     let now = now_ms();
-    let ok = {
-        let conn = db.lock()?;
-        match users::password_hash(&conn, user.id)? {
-            Some(hash) => hasher.verify(password, &hash),
-            None => false,
-        }
-    };
+    let scope = format!("unlock:{}", user.username);
     let conn = db.lock()?;
+    if users::is_locked(&conn, &scope, now)? {
+        return Err(AppError::new("auth.locked"));
+    }
+    let ok = match users::password_hash(&conn, user.id)? {
+        Some(hash) => hasher.verify(password, &hash),
+        None => false,
+    };
     if !ok {
+        let locked_until = users::record_throttle_failure(&conn, &scope, now, 5, 60)?;
         audit::auth_event(
             &conn,
             Some(user.id),
             Some(&user.username),
             "unlock_failed",
-            None,
+            Some(serde_json::json!({"locked": locked_until.is_some()})),
             now,
         )?;
         return Err(AppError::new("auth.wrong_password"));
     }
+    users::reset_throttle(&conn, &scope)?;
     audit::auth_event(
         &conn,
         Some(user.id),

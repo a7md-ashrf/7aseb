@@ -341,6 +341,30 @@ pub fn category_products(
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
 
+/// Every product with its category name (empty when uncategorized), used to
+/// rebuild the search index without skipping `category_id IS NULL` rows.
+pub fn all_products_for_search(conn: &Connection) -> AppResult<Vec<CategoryProductRow>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.id, p.name, p.description, p.sku, p.barcode, COALESCE(c.name, '')
+             FROM products p LEFT JOIN categories c ON c.id = p.category_id",
+        )
+        .map_err(AppError::from)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })
+        .map_err(AppError::from)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+}
+
 pub fn upsert_image(
     conn: &Connection,
     product_id: i64,

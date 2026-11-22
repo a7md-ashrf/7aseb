@@ -51,7 +51,7 @@ pub fn validate(settings: &Settings) -> AppResult<()> {
 }
 
 pub fn update(actor: &Actor, db: &Db, new_settings: &Settings) -> AppResult<Settings> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     validate(new_settings)?;
     let now = now_ms();
     db.txn(|tx| {

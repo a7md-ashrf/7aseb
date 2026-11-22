@@ -3,7 +3,8 @@ use dioxus::prelude::*;
 use crate::app::AppState;
 use crate::components::receipt::{ReceiptData, ReceiptView};
 use crate::components::ui::{Badge, EmptyState, PageHeader, SectionCard, Spinner};
-use crate::domain::sale::{PaymentMethod, Sale, SaleDetail, SaleStatus};
+use crate::domain::sale::{PaymentMethod, SaleDetail, SaleStatus};
+use crate::i18n::sale_status_key as status_key;
 use crate::platform::clock::format_datetime;
 use crate::routes::Route;
 use crate::services::{reports, returns, services};
@@ -16,14 +17,6 @@ struct Filters {
     cashier_id: Option<i64>,
     payment: Option<PaymentMethod>,
     status: Option<SaleStatus>,
-}
-
-fn status_key(status: SaleStatus) -> &'static str {
-    match status {
-        SaleStatus::Completed => "sale_status.completed",
-        SaleStatus::PartiallyRefunded => "sale_status.partially_refunded",
-        SaleStatus::FullyRefunded => "sale_status.fully_refunded",
-    }
 }
 
 fn status_tone(status: SaleStatus) -> &'static str {
@@ -361,7 +354,7 @@ fn SaleDetailView(detail: SaleDetail, symbol: String) -> Element {
                         class: "btn btn-secondary btn-sm",
                         r#type: "button",
                         onclick: move |_| {
-                            let _ = document::eval("window.print();");
+                            crate::platform::print::print();
                         },
                         "{tr(\"print_receipt\")}"
                     }
@@ -391,10 +384,10 @@ fn SaleDetailView(detail: SaleDetail, symbol: String) -> Element {
                         thead {
                             tr {
                                 th { "{tr(\"product_name\")}" }
-                                th { "{tr(\"quantity\")}" }
+                                th { "{tr(\"sold_qty\")}" }
                                 th { "{tr(\"returnable\")}" }
                                 th { "{tr(\"refund_amount\")}" }
-                                th { "{tr(\"stock\")}" }
+                                th { "{tr(\"line_total\")}" }
                             }
                         }
                         tbody {
@@ -405,9 +398,9 @@ fn SaleDetailView(detail: SaleDetail, symbol: String) -> Element {
                                         div { class: "muted small", dir: "ltr", "{item.sku_snapshot}" }
                                     }
                                     td { dir: "ltr", "{item.quantity}" }
-                                    td { dir: "ltr", "{item.refunded_quantity}" }
+                                    td { dir: "ltr", "{item.remaining_quantity()}" }
                                     td { dir: "ltr", "{crate::domain::money::format_minor(item.refunded_amount_minor)}" }
-                                    td { dir: "ltr", "{crate::domain::money::format_minor(item.remaining_amount_minor())}" }
+                                    td { dir: "ltr", "{crate::domain::money::format_minor(item.final_amount_minor)}" }
                                 }
                             }
                         }
@@ -423,18 +416,4 @@ fn SaleDetailView(detail: SaleDetail, symbol: String) -> Element {
             }
         }
     }
-}
-
-#[allow(dead_code)]
-fn _sale_badge(sale: &Sale) -> String {
-    crate::i18n::t(crate::i18n::Language::Ar, status_key(sale.status))
-}
-
-#[allow(dead_code)]
-fn _settings(state: &AppState) -> bool {
-    state.settings.read().tax_enabled && lang_is_rtl(state.lang())
-}
-
-fn lang_is_rtl(lang: crate::i18n::Language) -> bool {
-    lang.direction() == "rtl"
 }

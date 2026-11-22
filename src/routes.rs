@@ -1,3 +1,7 @@
+// The Routable derive emits an unreachable-call artifact in its generated
+// matcher; this narrow module-level allow covers only that macro output.
+#![allow(unreachable_code)]
+
 use dioxus::prelude::*;
 
 use crate::app::AppState;

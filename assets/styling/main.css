@@ -1626,6 +1626,20 @@ textarea::placeholder {
   font-size: 3.4rem;
 }
 
+.product-thumb img.product-placeholder-logo {
+  width: 58%;
+  height: 58%;
+  object-fit: contain;
+  opacity: 0.85;
+}
+
+.image-placeholder .product-placeholder-logo.large {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+  opacity: 0.85;
+}
+
 .product-card-body {
   display: flex;
   flex-direction: column;

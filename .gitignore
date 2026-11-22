@@ -13,3 +13,11 @@ TASKS.md
 
 /docs
 .opencode
+
+# Local SQLite database, WAL/SHM sidecars and runtime data
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+/data/
+/backups/
+/logs/

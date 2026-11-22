@@ -1,5 +1,4 @@
 pub mod approvals;
-pub mod audit;
 pub mod auth;
 pub mod backup;
 pub mod catalog;
@@ -117,7 +116,10 @@ impl Services {
             .meta_get("last_seen_at")?
             .and_then(|value| value.parse::<i64>().ok());
         let clock_anomaly = detect_clock_anomaly(last_seen, now);
-        db.meta_set("last_seen_at", &now.to_string())?;
+        {
+            let conn = db.lock()?;
+            crate::data::db::touch_last_seen(&conn, now)?;
+        }
         if let Some(anomaly) = &clock_anomaly {
             let conn = db.lock()?;
             audit_repo::log(
@@ -224,13 +226,6 @@ impl Services {
     pub fn has_users(&self) -> AppResult<bool> {
         let conn = self.db.lock()?;
         Ok(crate::data::users::count_users(&conn)? > 0)
-    }
-
-    pub fn fts_available(&self) -> bool {
-        let Ok(conn) = self.db.lock() else {
-            return false;
-        };
-        crate::data::db::ensure_fts5(&conn).is_ok()
     }
 
     pub fn diagnostics(&self) -> AppResult<Diagnostics> {

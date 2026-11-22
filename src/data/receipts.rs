@@ -38,24 +38,6 @@ pub fn next_number(
     Ok(format!("{prefix}-{business_date}-{sequence:04}"))
 }
 
-pub fn current_sequence(
-    conn: &Connection,
-    business_date: &str,
-    counter_type: CounterType,
-) -> AppResult<i64> {
-    let value: Option<i64> = conn
-        .query_row(
-            "SELECT next_sequence FROM receipt_counters WHERE business_date = ?1 AND counter_type = ?2",
-            params![business_date, counter_type.as_str()],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(AppError::from)?;
-    Ok(value.unwrap_or(1))
-}
-
-use rusqlite::OptionalExtension;
-
 #[cfg(test)]
 mod tests {
     use super::*;

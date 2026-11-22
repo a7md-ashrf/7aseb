@@ -34,14 +34,7 @@ pub struct ShiftSummary {
     pub variance_minor: Option<i64>,
 }
 
-impl ShiftSummary {
-    pub fn cash_in_drawer_minor(&self) -> i64 {
-        self.shift.opening_float_minor + self.cash_sales_minor - self.cash_refunds_minor
-    }
-}
-
 pub const END_REASON_LOGOUT: &str = "logout";
-pub const END_REASON_APP_CLOSED: &str = "app_closed";
 pub const END_REASON_APP_RESTARTED: &str = "app_restarted";
 pub const END_REASON_FORCED_ADMIN: &str = "forced_admin";
 pub const END_REASON_PASSWORD_RESET: &str = "password_reset";

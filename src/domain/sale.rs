@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::domain::money::{tax_for_line, Money};
+use crate::domain::money::tax_for_line;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaxConfig {
@@ -33,26 +33,12 @@ pub struct CartLine {
     pub is_active: bool,
 }
 
-impl CartLine {
-    pub fn effective_price(&self) -> Money {
-        Money(self.unit_price_minor)
-    }
-
-    pub fn base_minor(&self) -> i64 {
-        self.unit_price_minor.saturating_mul(self.quantity)
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Cart {
     pub lines: Vec<CartLine>,
 }
 
 impl Cart {
-    pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
-    }
-
     pub fn total_quantity(&self) -> i64 {
         self.lines.iter().map(|l| l.quantity).sum()
     }
@@ -77,12 +63,21 @@ impl Cart {
         }
     }
 
-    pub fn remove(&mut self, product_id: i64) {
-        self.lines.retain(|l| l.product_id != product_id);
-    }
-
-    pub fn clear(&mut self) {
-        self.lines.clear();
+    /// Merge duplicate product lines by summing their quantities so stock
+    /// validation sees the total demand per product, not per line.
+    pub fn coalesce_duplicates(&mut self) {
+        let mut merged: Vec<CartLine> = Vec::with_capacity(self.lines.len());
+        for line in self.lines.drain(..) {
+            if let Some(existing) = merged
+                .iter_mut()
+                .find(|l| l.product_id == line.product_id)
+            {
+                existing.quantity += line.quantity;
+            } else {
+                merged.push(line);
+            }
+        }
+        self.lines = merged;
     }
 }
 
@@ -108,16 +103,6 @@ pub struct Quote {
     pub discount_total_minor: i64,
     pub tax_total_minor: i64,
     pub total_minor: i64,
-}
-
-impl Quote {
-    pub fn total(&self) -> Money {
-        Money(self.total_minor)
-    }
-
-    pub fn quantity(&self) -> i64 {
-        self.lines.iter().map(|l| l.quantity).sum()
-    }
 }
 
 /// Price a cart authoritatively. All arithmetic is integer.

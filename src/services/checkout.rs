@@ -49,6 +49,8 @@ pub fn line_for(product: &Product, quantity: i64) -> CartLine {
 /// a list of changes the cashier must acknowledge.
 pub fn revalidate(db: &Db, cart: &Cart) -> AppResult<CartValidation> {
     let conn = db.lock()?;
+    let mut cart = cart.clone();
+    cart.coalesce_duplicates();
     let mut corrected = Cart::default();
     let mut notices = Vec::new();
     for line in &cart.lines {
@@ -123,6 +125,8 @@ pub fn checkout(
     } else {
         settings.receipt_prefix.trim().to_string()
     };
+    let mut cart = request.cart.clone();
+    cart.coalesce_duplicates();
 
     db.txn(|tx| {
         let open =
@@ -130,10 +134,12 @@ pub fn checkout(
         if open.id != shift_id || open.user_id != actor.user_id {
             return Err(AppError::new("error.shift_mismatch"));
         }
+        crate::data::db::touch_last_seen(tx, now)?;
+        shifts::touch(tx, shift_id, now)?;
 
         let mut authoritative = Cart::default();
         let mut checked = Vec::new();
-        for line in &request.cart.lines {
+        for line in &cart.lines {
             if line.quantity <= 0 {
                 return Err(AppError::new("error.quantity_positive"));
             }

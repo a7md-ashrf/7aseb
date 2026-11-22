@@ -57,7 +57,7 @@ impl Draft {
             return_policy_text: settings.return_policy_text.clone(),
             auto_lock_minutes: settings.auto_lock_minutes.to_string(),
             tax_enabled: settings.tax_enabled,
-            tax_rate: format!("{:.2}", settings.tax_rate_bps as f64 / 100.0),
+            tax_rate: crate::domain::money::format_minor(settings.tax_rate_bps),
             tax_inclusive: settings.tax_inclusive,
             cash_drawer_enabled: settings.cash_drawer_enabled,
             backup_dir: settings.backup_dir.clone(),
@@ -342,7 +342,7 @@ pub fn SettingsPage() -> Element {
                             span { "{tr(\"tax_enabled\")}" }
                         }
                         label { class: "field",
-                            span { "{tr(\"tax_rate\")} (%)" }
+                            span { "{tr(\"tax_rate\")}" }
                             input {
                                 r#type: "text",
                                 inputmode: "decimal",

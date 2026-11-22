@@ -56,22 +56,8 @@ pub fn open(conn: &Connection, user_id: i64, opening_float_minor: i64, now: i64)
         params![user_id, now, opening_float_minor.max(0)],
     )
     .map_err(AppError::from)?;
+    crate::data::db::touch_last_seen(conn, now)?;
     Ok(conn.last_insert_rowid())
-}
-
-pub fn set_opening_float(
-    conn: &Connection,
-    shift_id: i64,
-    opening_float_minor: i64,
-    now: i64,
-) -> AppResult<()> {
-    conn.execute(
-        "UPDATE shifts SET opening_float_minor = ?1, last_activity_at = ?2
-         WHERE id = ?3 AND is_open = 1",
-        params![opening_float_minor.max(0), now, shift_id],
-    )
-    .map_err(AppError::from)?;
-    Ok(())
 }
 
 pub fn touch(conn: &Connection, shift_id: i64, now: i64) -> AppResult<()> {
@@ -143,6 +129,7 @@ pub fn close(
     if changed != 1 {
         return Err(AppError::new("error.shift_not_open"));
     }
+    crate::data::db::touch_last_seen(conn, now)?;
     Ok(())
 }
 

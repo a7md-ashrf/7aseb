@@ -7,6 +7,7 @@ use crate::components::ui::{
 use crate::data::products::ProductFilter;
 use crate::data::stock::{MovementType, StockMovement};
 use crate::domain::product::Product;
+use crate::i18n::movement_key;
 use crate::platform::clock::format_datetime;
 use crate::services::{catalog, inventory, reports, services};
 
@@ -15,17 +16,6 @@ enum AdjustMode {
     Delta,
     Set,
     Damage,
-}
-
-fn movement_key(kind: MovementType) -> &'static str {
-    match kind {
-        MovementType::Initial => "movement.initial",
-        MovementType::Sale => "movement.sale",
-        MovementType::Return => "movement.return",
-        MovementType::Adjustment => "movement.adjustment",
-        MovementType::Stocktake => "movement.stocktake",
-        MovementType::Damage => "movement.damage",
-    }
 }
 
 #[component]
@@ -44,7 +34,6 @@ pub fn InventoryPage() -> Element {
     let mut adjust_value = use_signal(String::new);
     let mut adjust_reason = use_signal(String::new);
     let mut adjust_error = use_signal(|| Option::<String>::None);
-    let busy = use_signal(|| false);
     let mut show_repair = use_signal(|| false);
     let mut error = use_signal(|| Option::<String>::None);
     let mut movement_target = use_signal(|| Option::<Product>::None);
@@ -175,9 +164,6 @@ pub fn InventoryPage() -> Element {
     };
 
     let mut apply_adjust = move || {
-        if *busy.read() {
-            return;
-        }
         let Some(actor) = state.actor() else {
             return;
         };
@@ -247,7 +233,7 @@ pub fn InventoryPage() -> Element {
             Ok(count) => {
                 show_repair.set(false);
                 state.ok("ledger_repaired");
-                println!("repaired {count} ledger rows");
+                tracing::info!(count, "repaired ledger rows");
                 tick += 1;
                 products.restart();
                 movements.restart();
@@ -510,7 +496,6 @@ pub fn InventoryPage() -> Element {
                     button {
                         class: "btn btn-primary",
                         r#type: "button",
-                        disabled: *busy.read(),
                         onclick: move |_| apply_adjust(),
                         "{tr(\"save\")}"
                     }

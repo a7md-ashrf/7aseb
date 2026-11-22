@@ -19,18 +19,18 @@ pub fn replace_user_password(
     users::update_password(conn, user_id, hash, must_change, now)
 }
 
-pub fn list(actor: &Actor, db: &Db) -> AppResult<Vec<User>> {
-    actor.require_admin()?;
+/// DB-verified admin gate: rejects stale actors whose user was deleted,
+/// deactivated or demoted after their session was created.
+pub fn require_admin(db: &Db, actor: &Actor) -> AppResult<()> {
     let conn = db.lock()?;
-    users::list(&conn)
+    users::verify_actor(&conn, actor, true)?;
+    Ok(())
 }
 
-pub fn get(actor: &Actor, db: &Db, user_id: i64) -> AppResult<User> {
-    if !actor.role.is_admin() && actor.user_id != user_id {
-        return Err(AppError::new("error.forbidden"));
-    }
+pub fn list(actor: &Actor, db: &Db) -> AppResult<Vec<User>> {
+    require_admin(db, actor)?;
     let conn = db.lock()?;
-    users::find_by_id(&conn, user_id)?.ok_or_else(|| AppError::new("error.user_missing"))
+    users::list(&conn)
 }
 
 pub fn create(
@@ -41,7 +41,7 @@ pub fn create(
     display_name: &str,
     role: Role,
 ) -> AppResult<(User, String)> {
-    actor.require_admin()?;
+    require_admin(db, actor)?;
     let username = validate_username(username)?;
     let display_name = validate_display_name(display_name)?;
     let temporary = temporary_password();
@@ -93,7 +93,7 @@ pub fn reset_password(
     hasher: &PasswordHasher,
     user_id: i64,
 ) -> AppResult<String> {
-    actor.require_admin()?;
+    require_admin(db, actor)?;
     if actor.user_id == user_id {
         return Err(AppError::new("error.use_account_page"));
     }
@@ -106,7 +106,7 @@ pub fn reset_password(
 }
 
 pub fn set_active(actor: &Actor, db: &Db, user_id: i64, active: bool) -> AppResult<()> {
-    actor.require_admin()?;
+    require_admin(db, actor)?;
     if !active && actor.user_id == user_id {
         return Err(AppError::new("error.self_deactivate"));
     }
@@ -159,7 +159,7 @@ pub fn set_active(actor: &Actor, db: &Db, user_id: i64, active: bool) -> AppResu
 }
 
 pub fn set_role(actor: &Actor, db: &Db, user_id: i64, role: Role) -> AppResult<()> {
-    actor.require_admin()?;
+    require_admin(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
         let target = users::find_by_id(tx, user_id)?
@@ -190,7 +190,7 @@ pub fn set_role(actor: &Actor, db: &Db, user_id: i64, role: Role) -> AppResult<(
 }
 
 pub fn force_logout(actor: &Actor, db: &Db, user_id: i64) -> AppResult<bool> {
-    actor.require_admin()?;
+    require_admin(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
         let target =

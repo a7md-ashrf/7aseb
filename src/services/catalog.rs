@@ -24,6 +24,22 @@ fn category_name(conn: &rusqlite::Connection, id: Option<i64>) -> AppResult<Opti
     }
 }
 
+/// An active product may only be assigned to an existing, active category.
+fn validate_category(
+    conn: &rusqlite::Connection,
+    category_id: Option<i64>,
+    product_active: bool,
+) -> AppResult<()> {
+    if let Some(cat_id) = category_id {
+        let category = categories::find(conn, cat_id)?
+            .ok_or_else(|| AppError::new("error.category_missing"))?;
+        if product_active && !category.is_active {
+            return Err(AppError::new("error.category_inactive"));
+        }
+    }
+    Ok(())
+}
+
 fn reindex_category(tx: &rusqlite::Connection, category_id: i64) -> AppResult<()> {
     for (id, name, description, sku, barcode, category) in
         products::category_products(tx, category_id)?
@@ -46,7 +62,7 @@ pub fn list_categories(db: &Db, include_inactive: bool) -> AppResult<Vec<Categor
 }
 
 pub fn create_category(actor: &Actor, db: &Db, name: &str) -> AppResult<Category> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let name = name.trim();
     if name.chars().count() < 2 || name.chars().count() > 60 {
         return Err(AppError::new("error.category_name"));
@@ -75,7 +91,7 @@ pub fn create_category(actor: &Actor, db: &Db, name: &str) -> AppResult<Category
 }
 
 pub fn rename_category(actor: &Actor, db: &Db, id: i64, name: &str) -> AppResult<()> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let name = name.trim();
     if name.chars().count() < 2 || name.chars().count() > 60 {
         return Err(AppError::new("error.category_name"));
@@ -105,7 +121,7 @@ pub fn rename_category(actor: &Actor, db: &Db, id: i64, name: &str) -> AppResult
 }
 
 pub fn set_category_active(actor: &Actor, db: &Db, id: i64, active: bool) -> AppResult<()> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
         let existing =
@@ -137,7 +153,7 @@ pub fn list_products(
     db: &Db,
     filter: &products::ProductFilter,
 ) -> AppResult<Vec<Product>> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let conn = db.lock()?;
     let mut list = products::list(&conn, filter)?;
     attach_images(&conn, &mut list)?;
@@ -176,7 +192,7 @@ pub fn browse_for_sale(db: &Db, category_id: Option<i64>, limit: i64) -> AppResu
 }
 
 pub fn create_product(actor: &Actor, db: &Db, new: NewProduct) -> AppResult<Product> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let new = new.validate()?;
     let now = now_ms();
     let id = db.txn(|tx| {
@@ -192,6 +208,7 @@ pub fn create_product(actor: &Actor, db: &Db, new: NewProduct) -> AppResult<Prod
                 return Err(AppError::new("error.barcode_taken"));
             }
         }
+        validate_category(tx, new.category_id, new.is_active)?;
         let category = category_name(tx, new.category_id)?;
         let search_text = product_search_text(
             &new.name,
@@ -255,7 +272,7 @@ pub fn create_product(actor: &Actor, db: &Db, new: NewProduct) -> AppResult<Prod
 }
 
 pub fn update_product(actor: &Actor, db: &Db, id: i64, edit: ProductEdit) -> AppResult<Product> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let edit = edit.validate()?;
     let now = now_ms();
     db.txn(|tx| {
@@ -268,6 +285,7 @@ pub fn update_product(actor: &Actor, db: &Db, id: i64, edit: ProductEdit) -> App
                 return Err(AppError::new("error.barcode_taken"));
             }
         }
+        validate_category(tx, edit.category_id, edit.is_active)?;
         let category = category_name(tx, edit.category_id)?;
         let search_text = product_search_text(
             &edit.name,
@@ -325,11 +343,14 @@ pub fn update_product(actor: &Actor, db: &Db, id: i64, edit: ProductEdit) -> App
 }
 
 pub fn set_product_active(actor: &Actor, db: &Db, id: i64, active: bool) -> AppResult<()> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
         let product =
             products::find(tx, id)?.ok_or_else(|| AppError::new("error.product_missing"))?;
+        if active {
+            validate_category(tx, product.category_id, true)?;
+        }
         products::set_active(tx, id, active, now)?;
         audit::log(
             tx,
@@ -350,7 +371,7 @@ pub fn set_product_active(actor: &Actor, db: &Db, id: i64, active: bool) -> AppR
 }
 
 pub fn set_product_image(actor: &Actor, db: &Db, id: i64, bytes: &[u8]) -> AppResult<String> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let processed = images::process(bytes)?;
     let now = now_ms();
     let image = crate::domain::product::ProductImage {
@@ -377,17 +398,6 @@ pub fn set_product_image(actor: &Actor, db: &Db, id: i64, bytes: &[u8]) -> AppRe
     Ok(images::data_url(&processed.mime_type, &processed.bytes))
 }
 
-pub fn image_data_url(db: &Db, product_id: i64) -> AppResult<Option<String>> {
-    let conn = db.lock()?;
-    Ok(products::get_image(&conn, product_id)?
-        .map(|img| images::data_url(&img.mime_type, &img.bytes)))
-}
-
-pub fn product_count(db: &Db, only_active: bool) -> AppResult<i64> {
-    let conn = db.lock()?;
-    products::count(&conn, only_active)
-}
-
 pub fn low_stock(actor: &Actor, db: &Db, limit: i64) -> AppResult<Vec<Product>> {
     let _ = actor;
     let conn = db.lock()?;
@@ -401,38 +411,34 @@ pub fn next_sku(db: &Db) -> AppResult<String> {
     products::next_sku(&conn)
 }
 
-pub fn ledger_mismatches(actor: &Actor, db: &Db) -> AppResult<Vec<stock::LedgerMismatch>> {
-    actor.require_admin()?;
-    let conn = db.lock()?;
-    stock::ledger_mismatches(&conn)
-}
-
 pub fn rebuild_search_index(actor: &Actor, db: &Db) -> AppResult<i64> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
-        let ids = {
-            let mut stmt = tx
-                .prepare("SELECT id FROM categories WHERE normalized_name <> ''")
-                .map_err(AppError::from)?;
-            let rows = stmt
-                .query_map([], |row| row.get::<_, i64>(0))
-                .map_err(AppError::from)?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(AppError::from)?
-        };
-        let mut count = 0;
-        for id in ids {
-            reindex_category(tx, id)?;
+        let mut count = 0i64;
+        for (id, name, description, sku, barcode, category) in
+            products::all_products_for_search(tx)?
+        {
+            let category = (!category.is_empty()).then_some(category);
+            let text = product_search_text(
+                &name,
+                &description,
+                &sku,
+                barcode.as_deref(),
+                category.as_deref(),
+            );
+            products::set_search_text(tx, id, &text)?;
             count += 1;
         }
+        tx.execute_batch("INSERT INTO product_fts(product_fts) VALUES('rebuild');")
+            .map_err(AppError::from)?;
         audit::log(
             tx,
             Some(actor.user_id),
             "search_index_rebuilt",
             "system",
             None,
-            Some(serde_json::json!({"categories": count})),
+            Some(serde_json::json!({"products": count})),
             actor.shift_id,
             now,
         )?;

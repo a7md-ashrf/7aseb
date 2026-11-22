@@ -14,7 +14,7 @@ pub fn adjust(
     reason: &str,
     movement_type: MovementType,
 ) -> AppResult<Product> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let reason = reason.trim();
     if reason.is_empty() {
         return Err(AppError::new("error.reason_required"));
@@ -72,7 +72,7 @@ pub fn set_stock(
     reason: &str,
     stocktake: bool,
 ) -> AppResult<Product> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     if new_stock < 0 {
         return Err(AppError::new("error.negative_value"));
     }
@@ -146,19 +146,13 @@ pub fn history_for_product(
     product_id: i64,
     limit: i64,
 ) -> AppResult<Vec<StockMovement>> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let conn = db.lock()?;
     stock::list_for_product(&conn, product_id, limit)
 }
 
-pub fn recent_movements(actor: &Actor, db: &Db, limit: i64) -> AppResult<Vec<StockMovement>> {
-    actor.require_admin()?;
-    let conn = db.lock()?;
-    stock::list_recent(&conn, limit)
-}
-
 pub fn reconciliation(actor: &Actor, db: &Db) -> AppResult<Vec<stock::LedgerMismatch>> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let conn = db.lock()?;
     let mismatches = stock::ledger_mismatches(&conn)?;
     let now = now_ms();
@@ -182,24 +176,33 @@ pub fn reconciliation(actor: &Actor, db: &Db) -> AppResult<Vec<stock::LedgerMism
 }
 
 pub fn repair_reconciliation(actor: &Actor, db: &Db) -> AppResult<usize> {
-    actor.require_admin()?;
+    crate::services::users::require_admin(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
         let mismatches = stock::ledger_mismatches(tx)?;
         for mismatch in &mismatches {
-            let delta = mismatch.ledger_sum - mismatch.cached_stock;
-            if delta != 0 {
-                stock::write_movement(
-                    tx,
-                    mismatch.product_id,
-                    delta,
-                    MovementType::Adjustment,
-                    None,
-                    None,
-                    actor.user_id,
-                    Some("تسوية تلقائية لمطابقة سجل المخزون"),
-                    now,
-                )?;
+            if mismatch.ledger_sum >= 0 {
+                // The append-only ledger is authoritative: sync the cache to it
+                // without inserting a new movement (which would shift the sum).
+                stock::sync_cached_stock(tx, mismatch.product_id, mismatch.ledger_sum, now)?;
+            } else {
+                // Negative ledger: clamp stock to zero and compensate the ledger
+                // back to zero with a single balancing movement.
+                stock::sync_cached_stock(tx, mismatch.product_id, 0, now)?;
+                tx.execute(
+                    "INSERT INTO stock_movements(
+                        product_id, delta, balance_after, movement_type, sale_id, return_id,
+                        actor_id, reason, created_at
+                     ) VALUES (?1, ?2, 0, 'adjustment', NULL, NULL, ?3, ?4, ?5)",
+                    rusqlite::params![
+                        mismatch.product_id,
+                        -mismatch.ledger_sum,
+                        actor.user_id,
+                        "تسوية تلقائية لمطابقة سجل المخزون",
+                        now
+                    ],
+                )
+                .map_err(AppError::from)?;
             }
             audit::log(
                 tx,
@@ -217,10 +220,4 @@ pub fn repair_reconciliation(actor: &Actor, db: &Db) -> AppResult<usize> {
         }
         Ok(mismatches.len())
     })
-}
-
-pub fn valuation(actor: &Actor, db: &Db) -> AppResult<(i64, i64, i64)> {
-    actor.require_admin()?;
-    let conn = db.lock()?;
-    products::valuation(&conn)
 }

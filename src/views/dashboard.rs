@@ -5,7 +5,6 @@ use crate::components::ui::{
     Badge, EmptyState, MoneyText, PageHeader, SectionCard, Spinner, StatCard,
 };
 use crate::domain::product::Product;
-use crate::domain::sale::SaleStatus;
 use crate::platform::clock::format_datetime;
 use crate::routes::Route;
 use crate::services::{catalog, reports, services};
@@ -213,14 +212,5 @@ fn LowStockRow(product: Product, symbol: String) -> Element {
                 MoneyText { minor: product.effective_price_minor(), symbol: symbol.clone() }
             }
         }
-    }
-}
-
-#[allow(dead_code)]
-fn _status_label(status: SaleStatus) -> &'static str {
-    match status {
-        SaleStatus::Completed => "sale_status.completed",
-        SaleStatus::PartiallyRefunded => "sale_status.partially_refunded",
-        SaleStatus::FullyRefunded => "sale_status.fully_refunded",
     }
 }
