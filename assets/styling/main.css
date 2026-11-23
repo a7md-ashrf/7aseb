@@ -15,11 +15,18 @@ html {
   height: 100%;
   font-size: 16px;
   -webkit-text-size-adjust: 100%;
+  /* The window never scrolls: only the app's own panes do. This removes the
+     macOS rubber-band/bounce at the top and bottom of the window. */
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--app-bg);
 }
 
 body {
   height: 100%;
   margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
   background: var(--app-bg);
   color: var(--text);
   font-family: "Cairo", "Noto Sans Arabic", "Segoe UI", Tahoma, sans-serif;
@@ -31,7 +38,10 @@ body {
 
 #main,
 .app-root {
-  min-height: 100vh;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 h1,
@@ -222,15 +232,21 @@ ol {
 
 .app-frame {
   display: flex;
-  min-height: 100vh;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
   background: var(--app-bg);
 }
 
 .app-main {
   flex: 1 1 auto;
   min-width: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .page {
@@ -281,10 +297,9 @@ ol {
 .sidebar {
   width: 272px;
   flex: 0 0 272px;
-  position: sticky;
-  top: 0;
-  align-self: flex-start;
-  height: 100vh;
+  position: relative;
+  align-self: stretch;
+  height: 100%;
   display: flex;
   flex-direction: column;
   background:
@@ -293,6 +308,7 @@ ol {
   color: #fff;
   padding: 22px 16px 18px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   z-index: 20;
 }
 
@@ -465,9 +481,12 @@ ol {
 /* ---------- Cashier shell ---------- */
 
 .cashier-frame {
-  min-height: 100vh;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--app-bg);
 }
 
@@ -1206,6 +1225,7 @@ textarea::placeholder {
 .json-box {
   max-height: 360px;
   overflow: auto;
+  overscroll-behavior: contain;
   margin: 0;
   padding: 14px;
   border-radius: 10px;
@@ -1361,6 +1381,7 @@ textarea::placeholder {
 .table-wrap {
   width: 100%;
   overflow: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
@@ -1708,6 +1729,7 @@ textarea::placeholder {
 .cart-lines {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px 12px;
 }
 
@@ -1894,6 +1916,8 @@ textarea::placeholder {
   display: grid;
   place-items: center;
   padding: 24px;
+  overflow: hidden;
+  overscroll-behavior: none;
   background: rgba(1, 10, 61, 0.56);
   backdrop-filter: blur(3px);
   animation: fade-in 0.15s ease;
@@ -1928,6 +1952,7 @@ textarea::placeholder {
 .modal-body {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 20px;
 }
 
@@ -2090,8 +2115,10 @@ textarea::placeholder {
 /* ---------- Auth ---------- */
 
 .auth-page {
-  height: 100vh;
-  /* max-height: 100vh; */
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(420px, 0.92fr);
   background: var(--app-bg);
@@ -2280,6 +2307,8 @@ textarea::placeholder {
   display: grid;
   place-items: center;
   padding: 24px;
+  overflow: hidden;
+  overscroll-behavior: none;
   background:
     radial-gradient(circle at 50% 30%, rgba(125, 139, 248, 0.25), transparent 40%),
     rgba(1, 10, 61, 0.82);
@@ -2893,6 +2922,8 @@ textarea::placeholder {
 
   .app-frame {
     flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .sidebar {
@@ -2901,6 +2932,13 @@ textarea::placeholder {
     flex-basis: auto;
     height: auto;
     max-height: none;
+    overflow: visible;
+  }
+
+  .app-main {
+    flex: 0 0 auto;
+    height: auto;
+    overflow: visible;
   }
 
   .sidebar-nav {
