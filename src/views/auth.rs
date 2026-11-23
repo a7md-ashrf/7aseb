@@ -112,6 +112,7 @@ pub fn SetupForm() -> Element {
                         dir: "ltr",
                         value: "{username}",
                         autocomplete: "username",
+                        autocapitalize: "none",
                         placeholder: "admin",
                         oninput: move |event| username.set(event.value()),
                     }
@@ -340,6 +341,7 @@ pub fn LoginForm() -> Element {
                         dir: "ltr",
                         value: "{username}",
                         autocomplete: "username",
+                        autocapitalize: "none",
                         autofocus: true,
                         placeholder: "admin",
                         oninput: move |event| username.set(event.value()),
@@ -491,6 +493,7 @@ pub fn ForgotForm() -> Element {
                         dir: "ltr",
                         value: "{username}",
                         autocomplete: "username",
+                        autocapitalize: "none",
                         oninput: move |event| username.set(event.value()),
                     }
                 }

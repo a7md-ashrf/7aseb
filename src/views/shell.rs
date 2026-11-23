@@ -192,7 +192,10 @@ pub fn AppLayout() -> Element {
             rsx! {
                 // `inert` makes everything behind the lock screen unfocusable
                 // (keyboard, barcode scanner) while keeping page state alive.
-                div { class: "app-frame", "inert": locked,
+                div {
+                    class: "app-frame",
+                    "data-testid": "app-frame",
+                    "inert": if locked { "true" },
                     if is_admin {
                         Sidebar {}
                         div { class: "app-main",

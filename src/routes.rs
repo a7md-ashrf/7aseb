@@ -22,6 +22,7 @@ pub enum Route {
         Forgot {},
         #[route("/change-password")]
         ChangePassword {},
+    #[end_layout]
     #[layout(AppLayout)]
         #[route("/")]
         Sell {},
