@@ -310,6 +310,15 @@ ol {
   overflow-y: auto;
   overscroll-behavior: contain;
   z-index: 20;
+  /* Keep the sidebar scrollable without showing a scrollbar */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sidebar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .sidebar-brand {
