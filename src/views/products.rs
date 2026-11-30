@@ -17,7 +17,6 @@ struct Draft {
     sku: String,
     barcode: String,
     description: String,
-    unit: String,
     category_id: Option<i64>,
     price: String,
     discount: String,
@@ -34,7 +33,6 @@ impl Draft {
             sku: String::new(),
             barcode: String::new(),
             description: String::new(),
-            unit: "قطعة".to_string(),
             category_id: None,
             price: String::new(),
             discount: String::new(),
@@ -51,7 +49,6 @@ impl Draft {
             sku: product.sku.clone(),
             barcode: product.barcode.clone().unwrap_or_default(),
             description: product.description.clone(),
-            unit: product.unit.clone(),
             category_id: product.category_id,
             price: crate::domain::money::format_minor(product.price_minor),
             discount: product
@@ -516,7 +513,6 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                 name: value.name,
                 description: value.description,
                 category_id: value.category_id,
-                unit: value.unit,
                 price_minor,
                 discount_price_minor,
                 cost_minor,
@@ -554,7 +550,6 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                 name: value.name,
                 description: value.description,
                 category_id: value.category_id,
-                unit: value.unit,
                 price_minor,
                 discount_price_minor,
                 cost_minor,
@@ -657,14 +652,6 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                                 for category in categories.iter() {
                                     option { key: "{category.id}", value: "{category.id}", "{category.name}" }
                                 }
-                            }
-                        }
-                        label { class: "field",
-                            span { "{tr(\"unit\")}" }
-                            input {
-                                r#type: "text",
-                                value: "{draft.read().unit}",
-                                oninput: move |event| draft.with_mut(|draft| draft.unit = event.value()),
                             }
                         }
                         label { class: "field span-2",

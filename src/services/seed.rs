@@ -154,7 +154,6 @@ pub fn seed_dev(db: &Db, hasher: &PasswordHasher) -> AppResult<()> {
                 name: name.to_string(),
                 description: description.to_string(),
                 category_id: Some(category_id),
-                unit: "قطعة".to_string(),
                 price_minor,
                 discount_price_minor,
                 cost_minor,

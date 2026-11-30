@@ -18,7 +18,6 @@ pub struct Product {
     pub description: String,
     pub category_id: Option<i64>,
     pub category_name: Option<String>,
-    pub unit: String,
     pub price_minor: i64,
     pub discount_price_minor: Option<i64>,
     pub cost_minor: i64,
@@ -61,7 +60,6 @@ pub struct NewProduct {
     pub name: String,
     pub description: String,
     pub category_id: Option<i64>,
-    pub unit: String,
     pub price_minor: i64,
     pub discount_price_minor: Option<i64>,
     pub cost_minor: i64,
@@ -78,7 +76,6 @@ pub struct ProductEdit {
     pub name: String,
     pub description: String,
     pub category_id: Option<i64>,
-    pub unit: String,
     pub price_minor: i64,
     pub discount_price_minor: Option<i64>,
     pub cost_minor: i64,
@@ -120,11 +117,6 @@ impl NewProduct {
             name,
             description: self.description.trim().to_string(),
             category_id: self.category_id,
-            unit: if self.unit.trim().is_empty() {
-                "قطعة".to_string()
-            } else {
-                self.unit.trim().to_string()
-            },
             price_minor: self.price_minor,
             discount_price_minor: self.discount_price_minor,
             cost_minor: self.cost_minor,
@@ -164,11 +156,6 @@ impl ProductEdit {
             name,
             description: self.description.trim().to_string(),
             category_id: self.category_id,
-            unit: if self.unit.trim().is_empty() {
-                "قطعة".to_string()
-            } else {
-                self.unit.trim().to_string()
-            },
             price_minor: self.price_minor,
             discount_price_minor: self.discount_price_minor,
             cost_minor: self.cost_minor,

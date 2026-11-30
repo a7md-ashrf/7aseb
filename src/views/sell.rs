@@ -747,7 +747,6 @@ fn CartRow(line: CartLine, symbol: String, on_change: EventHandler<(i64, i64)>) 
             div { class: "cart-line-info",
                 strong { "{line.name}" }
                 span { class: "muted small",
-                    "{line.unit} · "
                     MoneyText { minor: line.unit_price_minor, symbol: symbol.clone() }
                 }
             }

@@ -7,7 +7,7 @@ use crate::domain::product::{Product, ProductEdit, ProductImage};
 use crate::domain::text::{fts_query, normalize_search};
 
 const PRODUCT_COLUMNS: &str = "p.id, p.sku, p.barcode, p.name, p.description, p.category_id,
-    c.name, p.unit, p.price_minor, p.discount_price_minor, p.cost_minor, p.stock_qty,
+    c.name, p.price_minor, p.discount_price_minor, p.cost_minor, p.stock_qty,
     p.reorder_level, p.is_active,
     EXISTS(SELECT 1 FROM product_images i WHERE i.product_id = p.id),
     p.created_at, p.updated_at";
@@ -21,17 +21,16 @@ fn map_product(row: &rusqlite::Row<'_>) -> rusqlite::Result<Product> {
         description: row.get(4)?,
         category_id: row.get(5)?,
         category_name: row.get(6)?,
-        unit: row.get(7)?,
-        price_minor: row.get(8)?,
-        discount_price_minor: row.get(9)?,
-        cost_minor: row.get(10)?,
-        stock_qty: row.get(11)?,
-        reorder_level: row.get(12)?,
-        is_active: row.get::<_, i64>(13)? == 1,
-        has_image: row.get::<_, i64>(14)? == 1,
+        price_minor: row.get(7)?,
+        discount_price_minor: row.get(8)?,
+        cost_minor: row.get(9)?,
+        stock_qty: row.get(10)?,
+        reorder_level: row.get(11)?,
+        is_active: row.get::<_, i64>(12)? == 1,
+        has_image: row.get::<_, i64>(13)? == 1,
         image_data_url: None,
-        created_at: row.get(15)?,
-        updated_at: row.get(16)?,
+        created_at: row.get(14)?,
+        updated_at: row.get(15)?,
     })
 }
 
@@ -224,7 +223,6 @@ pub struct NewProductRow<'a> {
     pub name: &'a str,
     pub description: &'a str,
     pub category_id: Option<i64>,
-    pub unit: &'a str,
     pub price_minor: i64,
     pub discount_price_minor: Option<i64>,
     pub cost_minor: i64,
@@ -237,17 +235,16 @@ pub struct NewProductRow<'a> {
 pub fn insert(conn: &Connection, p: NewProductRow<'_>, now: i64) -> AppResult<i64> {
     conn.execute(
         "INSERT INTO products(
-            sku, barcode, name, description, category_id, unit, price_minor,
+            sku, barcode, name, description, category_id, price_minor,
             discount_price_minor, cost_minor, stock_qty, reorder_level, is_active,
             search_text, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
         params![
             p.sku,
             p.barcode,
             p.name,
             p.description,
             p.category_id,
-            p.unit,
             p.price_minor,
             p.discount_price_minor,
             p.cost_minor,
@@ -271,16 +268,15 @@ pub fn update(
 ) -> AppResult<()> {
     conn.execute(
         "UPDATE products SET sku = ?1, barcode = ?2, name = ?3, description = ?4,
-         category_id = ?5, unit = ?6, price_minor = ?7, discount_price_minor = ?8,
-         cost_minor = ?9, reorder_level = ?10, is_active = ?11, search_text = ?12,
-         updated_at = ?13 WHERE id = ?14",
+         category_id = ?5, price_minor = ?6, discount_price_minor = ?7,
+         cost_minor = ?8, reorder_level = ?9, is_active = ?10, search_text = ?11,
+         updated_at = ?12 WHERE id = ?13",
         params![
             edit.sku,
             edit.barcode,
             edit.name,
             edit.description,
             edit.category_id,
-            edit.unit,
             edit.price_minor,
             edit.discount_price_minor,
             edit.cost_minor,

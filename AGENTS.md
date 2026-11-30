@@ -2,7 +2,6 @@
 Project skills live in .opencode/skills/. Load them with the skill tool:
 - smart-agent-workflow: use for every non-trivial task (plan, implement, verify, review diff).
 - token-economy: use on every task; search before reading, filter command output, keep replies short.
-- desktop-ui-testing: use whenever views/components change or a UI bug is reported.
 Always record new conventions and commands here, and decisions and remaining work in TASKS.md.
 
 ## Verification & Gotchas

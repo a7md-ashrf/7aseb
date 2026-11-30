@@ -225,7 +225,6 @@ pub fn create_product(actor: &Actor, db: &Db, new: NewProduct) -> AppResult<Prod
                 name: &new.name,
                 description: &new.description,
                 category_id: new.category_id,
-                unit: &new.unit,
                 price_minor: new.price_minor,
                 discount_price_minor: new.discount_price_minor,
                 cost_minor: new.cost_minor,

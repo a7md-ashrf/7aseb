@@ -19,6 +19,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0003_hardening_triggers",
         include_str!("migrations/0003_hardening_triggers.sql"),
     ),
+    (
+        "0004_drop_product_unit",
+        include_str!("migrations/0004_drop_product_unit.sql"),
+    ),
 ];
 
 /// Thread-safe handle to the single local SQLite connection.

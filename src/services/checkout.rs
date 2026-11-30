@@ -35,7 +35,7 @@ pub fn line_for(product: &Product, quantity: i64) -> CartLine {
         product_id: product.id,
         name: product.name.clone(),
         sku: product.sku.clone(),
-        unit: product.unit.clone(),
+        unit: String::new(),
         normal_price_minor: product.price_minor,
         unit_price_minor: product.effective_price_minor(),
         quantity: quantity.max(1),
