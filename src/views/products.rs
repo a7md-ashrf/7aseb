@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 
 use crate::app::AppState;
 use crate::components::ui::{
-    Badge, ConfirmDialog, EmptyState, FieldError, MoneyText, PageHeader, Spinner,
+    Badge, ConfirmDialog, EmptyState, FieldError, Icon, MoneyText, PageHeader, Spinner,
 };
 use crate::data::products::ProductFilter;
 use crate::domain::product::{NewProduct, Product, ProductEdit};
@@ -264,7 +264,11 @@ pub fn ProductsPage() -> Element {
             match products() {
                 None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
                 Some(Err(failure)) => rsx! {
-                    EmptyState { title: tr(&failure.key).to_string(), hint: failure.detail.clone() }
+                    EmptyState {
+                        title: tr(&failure.key).to_string(),
+                        hint: failure.detail.clone(),
+                        icon: Some("alert-circle".to_string()),
+                    }
                 },
                 Some(Ok(items)) => {
                     if items.is_empty() {
@@ -272,7 +276,7 @@ pub fn ProductsPage() -> Element {
                             EmptyState {
                                 title: tr("no_products_found").to_string(),
                                 hint: Some(tr("new_product").to_string()),
-                                icon: Some("▦".to_string()),
+                                icon: Some("package".to_string()),
                             }
                         }
                     } else {
@@ -351,6 +355,7 @@ pub fn ProductsPage() -> Element {
                                                                 Link {
                                                                     to: Route::ProductEdit { id: edit_id },
                                                                     class: "btn btn-ghost btn-sm",
+                                                                    Icon { name: "pencil", size: 14 }
                                                                     "{tr(\"edit\")}"
                                                                 }
                                                                 button {
@@ -580,7 +585,7 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
             EmptyState {
                 title: tr(&key).to_string(),
                 hint: Some(tr("error.product_missing").to_string()),
-                icon: Some("!".to_string()),
+                icon: Some("alert-circle".to_string()),
             }
         };
     }

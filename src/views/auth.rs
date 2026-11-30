@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use dioxus::router::Navigator;
 
 use crate::app::AppState;
-use crate::components::ui::{FieldError, Modal};
+use crate::components::ui::{FieldError, Icon, Modal};
 use crate::domain::errors::AppError;
 use crate::domain::money::parse_amount;
 use crate::domain::shift::Shift;
@@ -171,7 +171,7 @@ fn RecoveryCodeCard(code: String, on_continue: EventHandler<()>) -> Element {
     let code_for_copy = code.clone();
     rsx! {
         div { class: "auth-card recovery-card",
-            div { class: "recovery-icon", "🔑" }
+            div { class: "recovery-icon", Icon { name: "key-round", size: 28 } }
             h2 { "{tr(\"recovery_code\")}" }
             p { class: "muted", "{tr(\"recovery_code_warning\")}" }
             code { class: "recovery-code", dir: "ltr", "{code}" }

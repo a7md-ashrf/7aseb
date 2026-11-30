@@ -213,7 +213,11 @@ pub fn SalesPage() -> Element {
             match sales() {
                 None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
                 Some(Err(failure)) => rsx! {
-                    EmptyState { title: tr(&failure.key).to_string(), hint: failure.detail.clone() }
+                    EmptyState {
+                        title: tr(&failure.key).to_string(),
+                        hint: failure.detail.clone(),
+                        icon: Some("alert-circle".to_string()),
+                    }
                 },
                 Some(Ok(items)) => {
                     if items.is_empty() {
@@ -221,7 +225,7 @@ pub fn SalesPage() -> Element {
                             EmptyState {
                                 title: tr("no_sales").to_string(),
                                 hint: Some(tr("date_range").to_string()),
-                                icon: Some("▤".to_string()),
+                                icon: Some("receipt".to_string()),
                             }
                         }
                     } else {
@@ -324,7 +328,7 @@ pub fn SaleDetailPage(sale_id: i64) -> Element {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
                         hint: failure.detail.clone(),
-                        icon: Some("!".to_string()),
+                        icon: Some("alert-circle".to_string()),
                     }
                 },
                 Some(Ok(detail)) => rsx! {

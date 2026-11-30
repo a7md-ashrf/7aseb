@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::app::AppState;
+pub use crate::components::icon::Icon;
 use crate::domain::money::format_minor;
 use crate::i18n::Language;
 
@@ -71,7 +72,7 @@ pub fn StatCard(
             div { class: "stat-card-top",
                 span { class: "stat-label", "{label}" }
                 if let Some(icon) = icon {
-                    span { class: "stat-icon", "{icon}" }
+                    span { class: "stat-icon", Icon { name: icon, size: 16 } }
                 }
             }
             div { class: "stat-value", dir: "ltr", "{value}" }
@@ -108,9 +109,10 @@ pub fn EmptyState(
     #[props(default)] hint: Option<String>,
     #[props(default)] icon: Option<String>,
 ) -> Element {
+    let icon_name = icon.unwrap_or_else(|| "inbox".to_string());
     rsx! {
         div { class: "empty-state",
-            div { class: "empty-icon", {icon.unwrap_or_else(|| "7".to_string())} }
+            div { class: "empty-icon", Icon { name: icon_name, size: 24 } }
             h3 { "{title}" }
             if let Some(hint) = hint {
                 p { class: "muted", "{hint}" }
@@ -158,7 +160,7 @@ pub fn Modal(
                         r#type: "button",
                         aria_label: "close",
                         onclick: move |_| on_close.call(()),
-                        "×"
+                        Icon { name: "x", size: 18 }
                     }
                 }
                 div { class: "modal-body", {children} }
@@ -269,7 +271,7 @@ pub fn ToastHost() -> Element {
                     r#type: "button",
                     aria_label: "dismiss",
                     onclick: move |_| state.toast.set(None),
-                    "×"
+                    Icon { name: "x", size: 16 }
                 }
             }
         }

@@ -69,7 +69,11 @@ pub fn DiagnosticsPage() -> Element {
             match diagnostics() {
                 None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
                 Some(Err(failure)) => rsx! {
-                    EmptyState { title: tr(&failure.key).to_string(), hint: failure.detail.clone() }
+                    EmptyState {
+                        title: tr(&failure.key).to_string(),
+                        hint: failure.detail.clone(),
+                        icon: Some("alert-circle".to_string()),
+                    }
                 },
                 Some(Ok(data)) => rsx! {
                     DiagnosticCards { data }

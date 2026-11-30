@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 
 use crate::app::AppState;
 use crate::components::nav::Sidebar;
-use crate::components::ui::{LanguageToggle, Modal, MoneyText};
+use crate::components::ui::{Icon, LanguageToggle, Modal, MoneyText};
 use crate::routes::Route;
 use crate::services::services;
 use crate::views::auth::{ChangePasswordForm, LoginForm, SetupForm};
@@ -53,7 +53,7 @@ fn EmptyState(icon: &'static str, title_key: &'static str, hint_key: &'static st
     rsx! {
         div { class: "centered-page",
             div { class: "empty-state card",
-                div { class: "empty-icon", "{icon}" }
+                div { class: "empty-icon", Icon { name: icon, size: 24 } }
                 h2 { "{tr(title_key)}" }
                 p { class: "muted", "{tr(hint_key)}" }
                 button {
@@ -99,7 +99,7 @@ pub fn AuthSplit(title_key: &'static str, children: Element) -> Element {
                                 span {
                                     class: "auth-point-icon",
                                     "aria-hidden": "true",
-                                    "✓"
+                                    Icon { name: "check", size: 14 }
                                 }
                                 span { "{tr(key)}" }
                             }
@@ -386,7 +386,7 @@ pub fn LockOverlay() -> Element {
 pub fn NotFoundPage() -> Element {
     rsx! {
         EmptyState {
-            icon: "404",
+            icon: "file-question",
             title_key: "not_found_title",
             hint_key: "not_found_hint",
         }

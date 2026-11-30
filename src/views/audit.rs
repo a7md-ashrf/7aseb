@@ -201,11 +201,20 @@ pub fn AuditPage() -> Element {
                 match events() {
                     None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
                     Some(Err(failure)) => rsx! {
-                        EmptyState { title: tr(&failure.key).to_string(), hint: failure.detail.clone() }
+                        EmptyState {
+                            title: tr(&failure.key).to_string(),
+                            hint: failure.detail.clone(),
+                            icon: Some("alert-circle".to_string()),
+                        }
                     },
                     Some(Ok(items)) => {
                         if items.is_empty() {
-                            rsx! { EmptyState { title: tr("no_events").to_string() } }
+                            rsx! {
+                                EmptyState {
+                                    title: tr("no_events").to_string(),
+                                    icon: Some("clipboard-list".to_string()),
+                                }
+                            }
                         } else {
                             rsx! {
                                 div { class: "table-wrap",
@@ -260,11 +269,20 @@ pub fn AuditPage() -> Element {
                 match auth_events() {
                     None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
                     Some(Err(failure)) => rsx! {
-                        EmptyState { title: tr(&failure.key).to_string(), hint: failure.detail.clone() }
+                        EmptyState {
+                            title: tr(&failure.key).to_string(),
+                            hint: failure.detail.clone(),
+                            icon: Some("alert-circle".to_string()),
+                        }
                     },
                     Some(Ok(items)) => {
                         if items.is_empty() {
-                            rsx! { EmptyState { title: tr("no_events").to_string() } }
+                            rsx! {
+                                EmptyState {
+                                    title: tr("no_events").to_string(),
+                                    icon: Some("clipboard-list".to_string()),
+                                }
+                            }
                         } else {
                             rsx! {
                                 div { class: "table-wrap",

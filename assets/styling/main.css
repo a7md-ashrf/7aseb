@@ -107,6 +107,12 @@ img {
   display: block;
 }
 
+.icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
 ul,
 ol {
   margin: 0;
@@ -437,8 +443,10 @@ ol {
 
 .nav-icon {
   width: 22px;
-  text-align: center;
-  font-size: 1.05rem;
+  height: 22px;
+  flex: 0 0 22px;
+  display: inline-grid;
+  place-items: center;
   opacity: 0.95;
 }
 
@@ -1441,8 +1449,10 @@ textarea::placeholder {
 .search-icon {
   position: absolute;
   inset-inline-start: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--muted);
-  font-size: 1.3rem;
   pointer-events: none;
 }
 
@@ -1664,6 +1674,9 @@ textarea::placeholder {
 .qty-btn {
   width: 28px;
   height: 30px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--brand-700);
@@ -2164,6 +2177,7 @@ textarea::placeholder {
   margin: 0 auto 12px;
   border-radius: 18px;
   background: var(--brand-100);
+  color: var(--brand-600);
   font-size: 1.6rem;
 }
 
@@ -2382,6 +2396,7 @@ textarea::placeholder {
   place-items: center;
   border-radius: 9px;
   background: var(--brand-100);
+  color: var(--brand-600);
   font-size: 0.95rem;
 }
 

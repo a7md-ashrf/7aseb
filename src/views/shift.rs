@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 
 use crate::app::AppState;
 use crate::components::ui::{
-    Badge, EmptyState, FieldError, MoneyText, PageHeader, SectionCard, Spinner, StatCard,
+    Badge, EmptyState, FieldError, Icon, MoneyText, PageHeader, SectionCard, Spinner, StatCard,
 };
 use crate::domain::shift::ShiftSummary;
 use crate::i18n::Language;
@@ -159,14 +159,14 @@ pub fn ShiftPage() -> Element {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
                         hint: failure.detail.clone(),
-                        icon: Some("!".to_string()),
+                        icon: Some("alert-circle".to_string()),
                     }
                 },
                 Some(Ok(None)) => rsx! {
                     EmptyState {
                         title: tr("no_active_shift").to_string(),
                         hint: Some(tr("shift_open_hint").to_string()),
-                        icon: Some("⏱".to_string()),
+                        icon: Some("clock".to_string()),
                     }
                 },
                 Some(Ok(Some(summary))) => rsx! {
@@ -185,11 +185,20 @@ pub fn ShiftPage() -> Element {
                 match history() {
                     None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
                     Some(Err(failure)) => rsx! {
-                        EmptyState { title: tr(&failure.key).to_string(), hint: failure.detail.clone() }
+                        EmptyState {
+                            title: tr(&failure.key).to_string(),
+                            hint: failure.detail.clone(),
+                            icon: Some("alert-circle".to_string()),
+                        }
                     },
                     Some(Ok(list)) => {
                         if list.is_empty() {
-                            rsx! { EmptyState { title: tr("no_data").to_string() } }
+                            rsx! {
+                                EmptyState {
+                                    title: tr("no_data").to_string(),
+                                    icon: Some("clock".to_string()),
+                                }
+                            }
                         } else {
                             rsx! {
                                 div { class: "table-wrap",
@@ -243,7 +252,7 @@ pub fn ShiftPage() -> Element {
                             r#type: "button",
                             aria_label: "close",
                             onclick: move |_| show_close.set(false),
-                            "×"
+                            Icon { name: "x", size: 18 }
                         }
                     }
                     div { class: "modal-body",
@@ -327,26 +336,26 @@ fn ShiftDetail(
                 label: tr("opening_float").to_string(),
                 value: crate::domain::money::format_minor(shift.opening_float_minor),
                 hint: Some(format!("{} {symbol}", tr("shift_open"))),
-                icon: Some("◉".to_string()),
+                icon: Some("wallet".to_string()),
             }
             StatCard {
                 label: tr("cash_sales").to_string(),
                 value: crate::domain::money::format_minor(summary.cash_sales_minor),
                 tone: Some("tone-green".to_string()),
-                icon: Some("↑".to_string()),
+                icon: Some("banknote".to_string()),
             }
             StatCard {
                 label: tr("card_sales").to_string(),
                 value: crate::domain::money::format_minor(summary.card_sales_minor),
                 tone: Some("tone-blue".to_string()),
-                icon: Some("▭".to_string()),
+                icon: Some("credit-card".to_string()),
             }
             StatCard {
                 label: tr("refunds").to_string(),
                 value: crate::domain::money::format_minor(summary.refunds_total_minor),
                 hint: Some(format!("{} {}", summary.refunds_count, tr("refunds"))),
                 tone: Some("tone-red".to_string()),
-                icon: Some("↓".to_string()),
+                icon: Some("rotate-ccw".to_string()),
             }
         }
 

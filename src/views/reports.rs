@@ -220,7 +220,11 @@ pub fn ReportsPage() -> Element {
             match current {
                 None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
                 Some(Err(failure)) => rsx! {
-                    EmptyState { title: tr(&failure.key).to_string(), hint: failure.detail.clone() }
+                    EmptyState {
+                        title: tr(&failure.key).to_string(),
+                        hint: failure.detail.clone(),
+                        icon: Some("alert-circle".to_string()),
+                    }
                 },
                 Some(Ok(bundle)) => rsx! {
                     div { class: "stat-grid",
@@ -229,28 +233,28 @@ pub fn ReportsPage() -> Element {
                             value: crate::domain::money::format_minor(bundle.gross_minor),
                             hint: Some(symbol.clone()),
                             tone: Some("tone-green".to_string()),
-                            icon: Some("↑".to_string()),
+                            icon: Some("trending-up".to_string()),
                         }
                         StatCard {
                             label: tr("returns_total").to_string(),
                             value: crate::domain::money::format_minor(bundle.refunds_minor),
                             hint: Some(symbol.clone()),
                             tone: Some("tone-red".to_string()),
-                            icon: Some("↓".to_string()),
+                            icon: Some("trending-down".to_string()),
                         }
                         StatCard {
                             label: tr("net_revenue").to_string(),
                             value: crate::domain::money::format_minor(bundle.gross_minor - bundle.refunds_minor),
                             hint: Some(symbol.clone()),
                             tone: Some("tone-blue".to_string()),
-                            icon: Some("=".to_string()),
+                            icon: Some("wallet".to_string()),
                         }
                         StatCard {
                             label: tr("profit").to_string(),
                             value: crate::domain::money::format_minor(bundle.profit_minor),
                             hint: Some(tr("cost_of_goods").to_string()),
                             tone: Some("tone-amber".to_string()),
-                            icon: Some("◈".to_string()),
+                            icon: Some("coins".to_string()),
                         }
                     }
 
@@ -275,7 +279,10 @@ pub fn ReportsPage() -> Element {
                             }
                         },
                         if bundle.sales.is_empty() {
-                            EmptyState { title: tr("no_sales").to_string() }
+                            EmptyState {
+                                title: tr("no_sales").to_string(),
+                                icon: Some("receipt".to_string()),
+                            }
                         } else {
                             div { class: "table-wrap",
                                 table { class: "data-table compact",
@@ -332,7 +339,10 @@ pub fn ReportsPage() -> Element {
                             }
                         },
                         if bundle.returns.is_empty() {
-                            EmptyState { title: tr("no_returns").to_string() }
+                            EmptyState {
+                                title: tr("no_returns").to_string(),
+                                icon: Some("rotate-ccw".to_string()),
+                            }
                         } else {
                             div { class: "table-wrap",
                                 table { class: "data-table compact",
@@ -382,7 +392,10 @@ pub fn ReportsPage() -> Element {
                             }
                         },
                         if bundle.shifts.is_empty() {
-                            EmptyState { title: tr("no_data").to_string() }
+                            EmptyState {
+                                title: tr("no_data").to_string(),
+                                icon: Some("clock".to_string()),
+                            }
                         } else {
                             div { class: "table-wrap",
                                 table { class: "data-table compact",

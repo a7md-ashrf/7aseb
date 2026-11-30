@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 
 use crate::app::AppState;
 use crate::components::ui::{
-    Badge, EmptyState, MoneyText, PageHeader, SectionCard, Spinner, StatCard,
+    Badge, EmptyState, Icon, MoneyText, PageHeader, SectionCard, Spinner, StatCard,
 };
 use crate::domain::product::Product;
 use crate::platform::clock::format_datetime;
@@ -65,7 +65,7 @@ pub fn DashboardPage() -> Element {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
                         hint: failure.detail.clone(),
-                        icon: Some("!".to_string()),
+                        icon: Some("alert-circle".to_string()),
                     }
                 },
                 Some(Ok(data)) => rsx! {
@@ -75,28 +75,28 @@ pub fn DashboardPage() -> Element {
                             value: format!("{} / {}", data.today_sales_count, crate::domain::money::format_minor(data.today_gross_minor)),
                             hint: Some(symbol.clone()),
                             tone: Some("tone-green".to_string()),
-                            icon: Some("↑".to_string()),
+                            icon: Some("trending-up".to_string()),
                         }
                         StatCard {
                             label: tr("today_refunds").to_string(),
                             value: format!("{} / {}", data.today_refunds_count, crate::domain::money::format_minor(data.today_refund_total_minor)),
                             hint: Some(symbol.clone()),
                             tone: Some("tone-red".to_string()),
-                            icon: Some("↓".to_string()),
+                            icon: Some("trending-down".to_string()),
                         }
                         StatCard {
                             label: tr("low_stock_count").to_string(),
                             value: data.low_stock_count.to_string(),
                             hint: Some(tr("products_count").to_string()),
                             tone: Some("tone-amber".to_string()),
-                            icon: Some("!".to_string()),
+                            icon: Some("alert-triangle".to_string()),
                         }
                         StatCard {
                             label: tr("products_count").to_string(),
                             value: data.total_products.to_string(),
                             hint: Some(format!("{} {}", data.users_count, tr("users_count"))),
                             tone: Some("tone-blue".to_string()),
-                            icon: Some("▦".to_string()),
+                            icon: Some("package".to_string()),
                         }
                     }
 
@@ -128,7 +128,7 @@ pub fn DashboardPage() -> Element {
                                 EmptyState {
                                     title: tr("no_active_shift").to_string(),
                                     hint: Some(tr("shift_open_hint").to_string()),
-                                    icon: Some("⏱".to_string()),
+                                    icon: Some("clock".to_string()),
                                 }
                             }
                         }
@@ -136,10 +136,10 @@ pub fn DashboardPage() -> Element {
                         SectionCard {
                             title: tr("quick_actions").to_string(),
                             div { class: "quick-grid",
-                                Link { to: Route::Sell {}, class: "quick-action", span { class: "quick-icon", "🛒" } span { "{tr(\"nav.sell\")}" } }
-                                Link { to: Route::Products {}, class: "quick-action", span { class: "quick-icon", "▦" } span { "{tr(\"nav.products\")}" } }
-                                Link { to: Route::Returns {}, class: "quick-action", span { class: "quick-icon", "↩" } span { "{tr(\"nav.returns\")}" } }
-                                Link { to: Route::ReportsPage {}, class: "quick-action", span { class: "quick-icon", "▤" } span { "{tr(\"nav.reports\")}" } }
+                                Link { to: Route::Sell {}, class: "quick-action", span { class: "quick-icon", Icon { name: "shopping-cart", size: 18 } } span { "{tr(\"nav.sell\")}" } }
+                                Link { to: Route::Products {}, class: "quick-action", span { class: "quick-icon", Icon { name: "package", size: 18 } } span { "{tr(\"nav.products\")}" } }
+                                Link { to: Route::Returns {}, class: "quick-action", span { class: "quick-icon", Icon { name: "rotate-ccw", size: 18 } } span { "{tr(\"nav.returns\")}" } }
+                                Link { to: Route::ReportsPage {}, class: "quick-action", span { class: "quick-icon", Icon { name: "bar-chart-3", size: 18 } } span { "{tr(\"nav.reports\")}" } }
                             }
                         }
                     }
@@ -161,11 +161,14 @@ pub fn DashboardPage() -> Element {
                             match low_stock() {
                                 None => rsx! { Spinner {} },
                                 Some(Err(failure)) => rsx! {
-                                    EmptyState { title: tr(&failure.key).to_string() }
+                                    EmptyState {
+                                        title: tr(&failure.key).to_string(),
+                                        icon: Some("alert-circle".to_string()),
+                                    }
                                 },
                                 Some(Ok(items)) => {
                                     if items.is_empty() {
-                                        rsx! { EmptyState { title: tr("no_low_stock").to_string(), icon: Some("✓".to_string()) } }
+                                        rsx! { EmptyState { title: tr("no_low_stock").to_string(), icon: Some("check-circle".to_string()) } }
                                     } else {
                                         rsx! {
                                             div { class: "low-stock-list",

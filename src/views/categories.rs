@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 
 use crate::app::AppState;
 use crate::components::ui::{
-    Badge, ConfirmDialog, EmptyState, FieldError, Modal, PageHeader, Spinner,
+    Badge, ConfirmDialog, EmptyState, FieldError, Icon, Modal, PageHeader, Spinner,
 };
 use crate::domain::product::Category;
 use crate::services::{catalog, services};
@@ -135,7 +135,11 @@ pub fn CategoriesPage() -> Element {
             match categories() {
                 None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
                 Some(Err(failure)) => rsx! {
-                    EmptyState { title: tr(&failure.key).to_string(), hint: failure.detail.clone() }
+                    EmptyState {
+                        title: tr(&failure.key).to_string(),
+                        hint: failure.detail.clone(),
+                        icon: Some("alert-circle".to_string()),
+                    }
                 },
                 Some(Ok(list)) => {
                     if list.is_empty() {
@@ -143,7 +147,7 @@ pub fn CategoriesPage() -> Element {
                             EmptyState {
                                 title: tr("no_data").to_string(),
                                 hint: Some(tr("new_category").to_string()),
-                                icon: Some("▦".to_string()),
+                                icon: Some("tags".to_string()),
                             }
                         }
                     } else {
@@ -176,6 +180,7 @@ pub fn CategoriesPage() -> Element {
                                                             rename_target.set(Some(rename_item.clone()));
                                                             modal_error.set(None);
                                                         },
+                                                        Icon { name: "pencil", size: 14 }
                                                         "{tr(\"rename\")}"
                                                     }
                                                     button {

@@ -2,7 +2,9 @@ use dioxus::prelude::*;
 
 use crate::app::AppState;
 use crate::components::receipt::{ReceiptData, ReceiptModal};
-use crate::components::ui::{ConfirmDialog, EmptyState, FieldError, Modal, MoneyText, Spinner};
+use crate::components::ui::{
+    ConfirmDialog, EmptyState, FieldError, Icon, Modal, MoneyText, Spinner,
+};
 use crate::domain::product::Product;
 use crate::domain::sale::{quote, Cart, CartLine, CheckoutRequest, PaymentMethod, SaleDetail};
 use crate::i18n::Language;
@@ -344,7 +346,7 @@ pub fn SellPage() -> Element {
             div { class: "sell-main",
                 div { class: "sell-search-row",
                     div { class: "search-box",
-                        span { class: "search-icon", "⌕" }
+                        span { class: "search-icon", Icon { name: "search", size: 20 } }
                         input {
                             id: "sell-search",
                             "data-testid": "sell-search",
@@ -401,7 +403,7 @@ pub fn SellPage() -> Element {
                         EmptyState {
                             title: tr(&error.key).to_string(),
                             hint: error.detail.clone(),
-                            icon: Some("!".to_string()),
+                            icon: Some("alert-circle".to_string()),
                         }
                     },
                     Some(Ok(items)) => {
@@ -410,7 +412,7 @@ pub fn SellPage() -> Element {
                                 EmptyState {
                                     title: tr("no_products_found").to_string(),
                                     hint: Some(tr("search_hint").to_string()),
-                                    icon: Some("⌕".to_string()),
+                                    icon: Some("search".to_string()),
                                 }
                             }
                         } else {
@@ -486,7 +488,7 @@ pub fn SellPage() -> Element {
                                 state.ok("hold_sale");
                                 focus_search();
                             },
-                            "⏸"
+                            Icon { name: "pause", size: 16 }
                         }
                         button {
                             class: "icon-btn danger",
@@ -494,7 +496,7 @@ pub fn SellPage() -> Element {
                             title: "{tr(\"clear_cart\")}",
                             disabled: cart_is_empty,
                             onclick: move |_| show_clear.set(true),
-                            "🗑"
+                            Icon { name: "trash-2", size: 16 }
                         }
                     }
                 }
@@ -503,7 +505,7 @@ pub fn SellPage() -> Element {
                     EmptyState {
                         title: tr("cart_empty").to_string(),
                         hint: Some(tr("cart_empty_hint").to_string()),
-                        icon: Some("🛒".to_string()),
+                        icon: Some("shopping-cart".to_string()),
                     }
                 } else {
                     div { class: "cart-lines",
@@ -656,7 +658,10 @@ pub fn SellPage() -> Element {
                 div { class: "stack",
                     p { class: "warning-note", "{tr(\"held_warning\")}" }
                     if state.held_sales.read().is_empty() {
-                        EmptyState { title: tr("hold_empty").to_string() }
+                        EmptyState {
+                            title: tr("hold_empty").to_string(),
+                            icon: Some("pause".to_string()),
+                        }
                     } else {
                         for (index, held) in state.held_sales.read().iter().cloned().enumerate() {
                             div { key: "{index}", class: "held-row",
@@ -691,7 +696,7 @@ pub fn SellPage() -> Element {
                                         onclick: move |_| {
                                             state.held_sales.with_mut(|list| { list.remove(index); });
                                         },
-                                        "×"
+                                        Icon { name: "trash-2", size: 16 }
                                     }
                                 }
                             }
@@ -752,7 +757,7 @@ fn CartRow(line: CartLine, symbol: String, on_change: EventHandler<(i64, i64)>) 
                     r#type: "button",
                     aria_label: "decrease",
                     onclick: move |_| on_change.call((product_id, quantity - 1)),
-                    "−"
+                    Icon { name: "minus", size: 14 }
                 }
                 span { class: "qty-value", dir: "ltr", "{quantity}" }
                 button {
@@ -760,7 +765,7 @@ fn CartRow(line: CartLine, symbol: String, on_change: EventHandler<(i64, i64)>) 
                     r#type: "button",
                     aria_label: "increase",
                     onclick: move |_| on_change.call((product_id, quantity + 1)),
-                    "+"
+                    Icon { name: "plus", size: 14 }
                 }
             }
             div { class: "cart-line-total", MoneyText { minor: line_total, symbol: symbol.clone() } }
@@ -769,7 +774,7 @@ fn CartRow(line: CartLine, symbol: String, on_change: EventHandler<(i64, i64)>) 
                 r#type: "button",
                 aria_label: "{tr(\"remove\")}",
                 onclick: move |_| on_change.call((product_id, 0)),
-                "×"
+                Icon { name: "trash-2", size: 14 }
             }
         }
     }

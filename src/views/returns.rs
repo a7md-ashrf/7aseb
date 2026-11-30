@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use crate::app::AppState;
 use crate::components::receipt::{ReceiptData, ReceiptModal, ReceiptView};
 use crate::components::ui::{
-    Badge, EmptyState, FieldError, Modal, MoneyText, PageHeader, SectionCard, Spinner,
+    Badge, EmptyState, FieldError, Icon, Modal, MoneyText, PageHeader, SectionCard, Spinner,
 };
 use crate::data::returns::ReturnFilter;
 use crate::domain::returns::{calculate_refund, ReturnDetail, ReturnEligibility, ReturnRequest};
@@ -381,7 +381,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                     EmptyState {
                         title: tr("no_sales").to_string(),
                         hint: Some(tr("search_sales").to_string()),
-                        icon: Some("⌕".to_string()),
+                        icon: Some("search".to_string()),
                     }
                 } else {
                     div { class: "table-wrap",
@@ -508,7 +508,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                                                                     set_quantity(map, line_id, current - 1);
                                                                 });
                                                             },
-                                                            "−"
+                                                            Icon { name: "minus", size: 14 }
                                                         }
                                                         input {
                                                             r#type: "number",
@@ -532,7 +532,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                                                                     set_quantity(map, line_id, current + 1);
                                                                 });
                                                             },
-                                                            "+"
+                                                            Icon { name: "plus", size: 14 }
                                                         }
                                                     }
                                                 }
@@ -714,7 +714,11 @@ fn ReturnsList(refresh: Signal<u32>) -> Element {
             match list() {
                 None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
                 Some(Err(failure)) => rsx! {
-                    EmptyState { title: tr(&failure.key).to_string(), hint: failure.detail.clone() }
+                    EmptyState {
+                        title: tr(&failure.key).to_string(),
+                        hint: failure.detail.clone(),
+                        icon: Some("alert-circle".to_string()),
+                    }
                 },
                 Some(Ok(items)) => {
                     if items.is_empty() {
@@ -722,7 +726,7 @@ fn ReturnsList(refresh: Signal<u32>) -> Element {
                             EmptyState {
                                 title: tr("no_returns").to_string(),
                                 hint: Some(tr("no_data").to_string()),
-                                icon: Some("↩".to_string()),
+                                icon: Some("rotate-ccw".to_string()),
                             }
                         }
                     } else {

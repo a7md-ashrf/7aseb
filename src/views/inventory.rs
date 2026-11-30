@@ -269,29 +269,34 @@ pub fn InventoryPage() -> Element {
 
             match report() {
                 None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
-                Some(Err(failure)) => rsx! { EmptyState { title: tr(&failure.key).to_string() } },
+                Some(Err(failure)) => rsx! {
+                    EmptyState {
+                        title: tr(&failure.key).to_string(),
+                        icon: Some("alert-circle".to_string()),
+                    }
+                },
                 Some(Ok(data)) => rsx! {
                     div { class: "stat-grid",
                         StatCard {
                             label: tr("inventory_value_cost").to_string(),
                             value: format!("{} {}", crate::domain::money::format_minor(data.cost_value_minor), symbol_for_cards),
-                            icon: Some("◈".to_string()),
+                            icon: Some("coins".to_string()),
                         }
                         StatCard {
                             label: tr("inventory_value_retail").to_string(),
                             value: format!("{} {}", crate::domain::money::format_minor(data.retail_value_minor), symbol_for_cards),
                             tone: Some("tone-green".to_string()),
-                            icon: Some("↑".to_string()),
+                            icon: Some("trending-up".to_string()),
                         }
                         StatCard {
                             label: tr("total_units").to_string(),
                             value: data.total_units.to_string(),
-                            icon: Some("▦".to_string()),
+                            icon: Some("boxes".to_string()),
                         }
                         StatCard {
                             label: tr("products_count").to_string(),
                             value: data.total_products.to_string(),
-                            icon: Some("▤".to_string()),
+                            icon: Some("package".to_string()),
                         }
                     }
                 },
@@ -373,10 +378,20 @@ pub fn InventoryPage() -> Element {
                 },
                 match products() {
                     None => rsx! { Spinner {} },
-                    Some(Err(failure)) => rsx! { EmptyState { title: tr(&failure.key).to_string() } },
+                    Some(Err(failure)) => rsx! {
+                        EmptyState {
+                            title: tr(&failure.key).to_string(),
+                            icon: Some("alert-circle".to_string()),
+                        }
+                    },
                     Some(Ok(items)) => {
                         if items.is_empty() {
-                            rsx! { EmptyState { title: tr("no_products_found").to_string() } }
+                            rsx! {
+                                EmptyState {
+                                    title: tr("no_products_found").to_string(),
+                                    icon: Some("package".to_string()),
+                                }
+                            }
                         } else {
                             rsx! {
                                 div { class: "table-wrap",
