@@ -52,7 +52,7 @@ pub fn ShiftPage() -> Element {
         let db = services().db.clone();
         let actor = state.actor();
         tokio::task::spawn_blocking(move || match actor {
-            Some(actor) => shifts::summaries(&db, &actor, None, 20),
+            Some(actor) => shifts::summaries(&db, &actor, None, i64::MIN, i64::MAX, 20),
             None => Ok(Vec::new()),
         })
         .await
@@ -79,7 +79,7 @@ pub fn ShiftPage() -> Element {
         .unwrap_or(0);
     let counted_value =
         crate::domain::money::parse_amount(&counted.read()).map(|amount| amount.minor());
-    let variance = counted_value.map(|counted| counted - expected);
+    let variance = counted_value.map(|counted| counted.saturating_sub(expected));
 
     let mut open_close = move || {
         counted.set(crate::domain::money::format_minor(expected));

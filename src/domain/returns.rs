@@ -11,9 +11,6 @@ pub struct Return {
     pub shift_id: i64,
     pub processed_by: i64,
     pub processed_by_name: String,
-    pub approved_by: Option<i64>,
-    pub approved_by_name: Option<String>,
-    pub approval_reason: Option<String>,
     pub reason: String,
     pub total_minor: i64,
     pub payment_method: PaymentMethod,
@@ -41,8 +38,6 @@ pub struct ReturnDetail {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReturnRequest {
     pub sale_id: i64,
-    /// Receipt number used to look up the sale.
-    pub receipt_no: Option<String>,
     /// (sale_item_id, quantity)
     pub items: Vec<(i64, i64)>,
     pub reason: String,
@@ -65,7 +60,6 @@ pub struct ReturnableLine {
     pub sale_item_id: i64,
     pub product_id: i64,
     pub name: String,
-    pub unit: String,
     pub sold_quantity: i64,
     pub remaining_quantity: i64,
     pub final_amount_minor: i64,

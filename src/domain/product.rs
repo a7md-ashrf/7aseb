@@ -92,6 +92,12 @@ fn clean_optional(value: &str) -> Option<String> {
     }
 }
 
+/// SKUs are case-insensitive at the point of sale (barcode scanners often
+/// emit uppercase), so store them normalized to ASCII uppercase.
+fn clean_sku(value: &str) -> String {
+    value.trim().to_ascii_uppercase()
+}
+
 impl NewProduct {
     pub fn validate(self) -> Result<Self, crate::domain::errors::AppError> {
         let name = self.name.trim().to_string();
@@ -112,7 +118,10 @@ impl NewProduct {
             return Err(crate::domain::errors::AppError::new("error.negative_value"));
         }
         Ok(Self {
-            sku: clean_optional(self.sku.as_deref().unwrap_or("")),
+            sku: self.sku.as_deref().and_then(|value| {
+                let sku = clean_sku(value);
+                (!sku.is_empty()).then_some(sku)
+            }),
             barcode: clean_optional(self.barcode.as_deref().unwrap_or("")),
             name,
             description: self.description.trim().to_string(),
@@ -130,7 +139,7 @@ impl NewProduct {
 impl ProductEdit {
     pub fn validate(self) -> Result<Self, crate::domain::errors::AppError> {
         let name = self.name.trim().to_string();
-        let sku = self.sku.trim().to_string();
+        let sku = clean_sku(&self.sku);
         if name.is_empty() {
             return Err(crate::domain::errors::AppError::new("error.product_name"));
         }

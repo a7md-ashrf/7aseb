@@ -11,7 +11,6 @@ pub struct User {
     pub must_change_password: bool,
     pub created_at: i64,
     pub last_login_at: Option<i64>,
-    pub locked_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -220,14 +220,37 @@ pub fn AppLayout() -> Element {
 
     // Auto-lock after inactivity.
     use_future(move || async move {
+        let mut logged_jump: Option<String> = None;
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            let now = crate::platform::clock::now_ms();
+            if let Some(detail) = crate::platform::clock::detect_session_clock_jump(now) {
+                if logged_jump.as_ref() != Some(&detail) {
+                    if let Ok(conn) = services().db.lock() {
+                        let _ = crate::data::audit::log(
+                            &conn,
+                            None,
+                            "clock_anomaly",
+                            "system",
+                            None,
+                            Some(serde_json::json!({"detail": detail})),
+                            None,
+                            now,
+                        );
+                    }
+                    logged_jump = Some(detail);
+                }
+            } else {
+                logged_jump = None;
+            }
             let minutes = state.settings.read().auto_lock_minutes;
             let has_session = state.session.read().is_some();
             let locked = *state.locked.read();
             if minutes > 0 && has_session && !locked {
-                let idle = crate::platform::clock::now_ms() - *state.last_activity.read();
-                if idle >= minutes * 60_000 {
+                // Saturating math: a backwards clock correction must not make
+                // idle negative, and a huge restored setting must not overflow.
+                let idle = now.saturating_sub(*state.last_activity.read());
+                if idle >= minutes.saturating_mul(60_000) {
                     state.lock_screen();
                 }
             }

@@ -1,4 +1,4 @@
-.PHONY: desktop web mobile build release bundle check fmt fmt-check test clippy verify clean install help
+.PHONY: desktop build release bundle check fmt fmt-check test clippy verify clean install help
 
 .DEFAULT_GOAL := help
 
@@ -10,12 +10,6 @@ install: ## Install the Dioxus CLI
 
 desktop: ## Run the desktop app with hot reload
 	dx serve --platform desktop
-
-web: ## Run the web app with hot reload
-	dx serve --platform web
-
-mobile: ## Run on the iOS simulator
-	dx serve --platform ios
 
 build: ## Debug build (desktop)
 	dx build --platform desktop

@@ -134,9 +134,6 @@ pub fn login(
         let conn = db.lock()?;
         let scope = format!("login:{username}");
         let locked_until = users::record_throttle_failure(&conn, &scope, now, 5, 60)?;
-        if let Some(user) = &user {
-            users::record_failed_login(&conn, user.id, locked_until, now)?;
-        }
         audit::auth_event(
             &conn,
             user.as_ref().map(|u| u.id),
@@ -164,7 +161,7 @@ pub fn login(
 
     if user.must_change_password {
         let conn = db.lock()?;
-        users::reset_throttle(&conn, &format!("login:{username}"))?;
+        users::reset_all_throttles(&conn, user.id, &username)?;
         users::record_login(&conn, user.id, now)?;
         audit::auth_event(
             &conn,
@@ -178,7 +175,7 @@ pub fn login(
     }
 
     let conn = db.lock()?;
-    users::reset_throttle(&conn, &format!("login:{username}"))?;
+    users::reset_all_throttles(&conn, user.id, &username)?;
     if let Some(shift) = shifts::current_open(&conn)? {
         audit::auth_event(
             &conn,
@@ -363,6 +360,9 @@ pub fn change_credentials(
                     return Err(AppError::new("error.username_taken"));
                 }
                 users::update_username(tx, user_id, username, now)?;
+                // Throttle scopes are keyed by username: clear old and new scopes.
+                users::reset_all_throttles(tx, user_id, &existing.username)?;
+                users::reset_all_throttles(tx, user_id, username)?;
                 audit::auth_event(
                     tx,
                     Some(user_id),
@@ -400,6 +400,13 @@ pub fn change_credentials(
             }
         }
         if let Some(hash) = &new_hash {
+            if let Some(password) = change.new_password.as_deref() {
+                let current_hash = users::password_hash(tx, user_id)?
+                    .ok_or_else(|| AppError::new("error.user_missing"))?;
+                if hasher.verify(password, &current_hash) {
+                    return Err(AppError::new("error.password_same_as_old"));
+                }
+            }
             users::update_password(tx, user_id, hash, false, now)?;
             audit::auth_event(
                 tx,
@@ -513,6 +520,15 @@ pub fn reset_with_recovery(
             now,
         )?;
         return Err(AppError::new("auth.invalid_recovery"));
+    }
+
+    {
+        let conn = db.lock()?;
+        let current_hash = users::password_hash(&conn, user.id)?
+            .ok_or_else(|| AppError::new("error.user_missing"))?;
+        if hasher.verify(new_password, &current_hash) {
+            return Err(AppError::new("error.password_same_as_old"));
+        }
     }
 
     let new_hash = hasher.hash(new_password)?;
@@ -701,7 +717,14 @@ pub fn close_current_shift(
             return Err(AppError::new("error.shift_mismatch"));
         }
         let expected = shifts::compute_expected_cash(tx, open.id)?;
-        let variance = counted_cash_minor.map(|counted| counted - expected);
+        let variance = match counted_cash_minor {
+            Some(counted) => Some(
+                counted
+                    .checked_sub(expected)
+                    .ok_or_else(|| AppError::new("error.numeric_overflow"))?,
+            ),
+            None => None,
+        };
         shifts::close(
             tx,
             open.id,

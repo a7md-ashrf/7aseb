@@ -52,26 +52,26 @@ impl fmt::Display for Money {
 impl Add for Money {
     type Output = Money;
     fn add(self, rhs: Self) -> Self::Output {
-        Money(self.0 + rhs.0)
+        Money(self.0.saturating_add(rhs.0))
     }
 }
 
 impl AddAssign for Money {
     fn add_assign(&mut self, rhs: Self) {
-        self.0 += rhs.0;
+        self.0 = self.0.saturating_add(rhs.0);
     }
 }
 
 impl Sub for Money {
     type Output = Money;
     fn sub(self, rhs: Self) -> Self::Output {
-        Money(self.0 - rhs.0)
+        Money(self.0.saturating_sub(rhs.0))
     }
 }
 
 impl SubAssign for Money {
     fn sub_assign(&mut self, rhs: Self) {
-        self.0 -= rhs.0;
+        self.0 = self.0.saturating_sub(rhs.0);
     }
 }
 
@@ -162,30 +162,47 @@ pub fn proportional_amount(total_minor: i64, remaining_qty: i64, take_qty: i64) 
     .clamp(0, total_minor as i128) as i64
 }
 
-/// Parse a user-entered decimal amount like "12.5" into piastres.
-/// Accepts ASCII digits and an optional decimal point only.
+/// Parse a user-entered decimal amount like `"12.5"` or `"1,234.56"` into piastres.
+///
+/// Only ASCII digits, an optional decimal point and **valid thousands separators**
+/// are accepted. Empty/whitespace-only input, mis-placed commas, signs, and more
+/// than two fractional digits are rejected. Returns `None` for anything invalid
+/// so callers cannot silently turn a blank field into zero money.
 pub fn parse_amount(input: &str) -> Option<Money> {
-    let trimmed = input.trim().replace(',', "");
-    if trimmed.is_empty() {
-        return Some(Money::ZERO);
-    }
-    if trimmed.starts_with('-') {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.starts_with('+') {
         return None;
     }
-    let mut parts = trimmed.split('.');
-    let whole = parts.next()?;
-    let fraction = parts.next();
-    if parts.next().is_some() {
+    let (whole, fraction) = match trimmed.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (trimmed, None),
+    };
+    if whole.is_empty() {
         return None;
     }
-    if !whole.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    let whole_minor = whole.parse::<i64>().ok()?.checked_mul(100)?;
+    let whole_digits = if whole.contains(',') {
+        // A grouped integer: 1..=3 digits before the first comma, then groups of 3.
+        let groups: Vec<&str> = whole.split(',').collect();
+        if !groups.iter().enumerate().all(|(index, group)| {
+            !group.is_empty()
+                && group.len() <= 3
+                && (index == 0 || group.len() == 3)
+                && group.chars().all(|c| c.is_ascii_digit())
+        }) {
+            return None;
+        }
+        groups.concat()
+    } else {
+        if !whole.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        whole.to_string()
+    };
+    let whole_minor = whole_digits.parse::<i64>().ok()?.checked_mul(100)?;
     let frac_minor = match fraction {
         None => 0,
         Some(f) => {
-            if f.len() > 2 || !f.chars().all(|c| c.is_ascii_digit()) {
+            if f.is_empty() || f.len() > 2 || !f.chars().all(|c| c.is_ascii_digit()) {
                 return None;
             }
             let mut padded = f.to_string();
@@ -215,9 +232,20 @@ mod tests {
         assert_eq!(parse_amount("12.5"), Some(Money(1250)));
         assert_eq!(parse_amount("12.50"), Some(Money(1250)));
         assert_eq!(parse_amount("1,234.56"), Some(Money(123456)));
+        assert_eq!(parse_amount("1,234,567.89"), Some(Money(123456789)));
         assert_eq!(parse_amount("12.345"), None);
         assert_eq!(parse_amount("-1"), None);
+        assert_eq!(parse_amount("+1"), None);
         assert_eq!(parse_amount("abc"), None);
+        assert_eq!(parse_amount(""), None);
+        assert_eq!(parse_amount("   "), None);
+        assert_eq!(parse_amount(","), None);
+        assert_eq!(parse_amount("1,"), None);
+        assert_eq!(parse_amount(",1"), None);
+        assert_eq!(parse_amount("1,2"), None);
+        assert_eq!(parse_amount("1,234,56"), None);
+        assert_eq!(parse_amount("1."), None);
+        assert_eq!(parse_amount(".5"), None);
         assert_eq!(parse_amount("92233720368547758.07"), Some(Money(i64::MAX)));
         assert_eq!(parse_amount("92233720368547758.08"), None);
     }

@@ -55,30 +55,42 @@ pub fn SetupForm() -> Element {
 
     let mut submit = move |_| {
         error.set(None);
-        let services = services();
-        let result = auth::setup_first_user(
-            &services.db,
-            services.hasher.as_ref(),
-            &username.read(),
-            &display_name.read(),
-            &password.read(),
-            &confirm.read(),
-            *with_recovery.read(),
-        );
-        match result {
-            Ok(setup) => {
-                state.has_users.set(true);
-                state.reload_settings();
-                state.ok("setup_completed");
-                match setup.recovery_code {
-                    Some(code) => recovery_code.set(Some(code)),
-                    None => {
-                        navigator.push(Route::Login {});
+        let name = username.read().clone();
+        let display = display_name.read().clone();
+        let secret = password.read().clone();
+        let confirmation = confirm.read().clone();
+        let with_recovery = *with_recovery.read();
+        spawn(async move {
+            // Argon2 is deliberately slow; keep it off the UI thread.
+            let result = tokio::task::spawn_blocking(move || {
+                let services = services();
+                auth::setup_first_user(
+                    &services.db,
+                    services.hasher.as_ref(),
+                    &name,
+                    &display,
+                    &secret,
+                    &confirmation,
+                    with_recovery,
+                )
+            })
+            .await;
+            match result {
+                Ok(Ok(setup)) => {
+                    state.has_users.set(true);
+                    state.reload_settings();
+                    state.ok("setup_completed");
+                    match setup.recovery_code {
+                        Some(code) => recovery_code.set(Some(code)),
+                        None => {
+                            navigator.push(Route::Login {});
+                        }
                     }
                 }
+                Ok(Err(failure)) => error.set(Some(tr(&failure.key).to_string())),
+                Err(_) => error.set(Some(tr("unexpected_error").to_string())),
             }
-            Err(failure) => error.set(Some(tr(&failure.key).to_string())),
-        }
+        });
     };
 
     rsx! {
@@ -257,49 +269,69 @@ pub fn LoginForm() -> Element {
         } else {
             0
         };
-        let services = services();
-        let result = auth::login(
-            &services.db,
-            services.hasher.as_ref(),
-            &username.read(),
-            &password.read(),
-            float_minor,
-        );
-        apply_login_result(state, navigator, result, error, active_shift, lang);
+        let name = username.read().clone();
+        let secret = password.read().clone();
+        spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let services = services();
+                auth::login(
+                    &services.db,
+                    services.hasher.as_ref(),
+                    &name,
+                    &secret,
+                    float_minor,
+                )
+            })
+            .await;
+            match result {
+                Ok(result) => {
+                    apply_login_result(state, navigator, result, error, active_shift, lang)
+                }
+                Err(_) => error.set(Some(t(lang, "unexpected_error").to_string())),
+            }
+        });
     };
 
     let force_end = move |_| {
         approval_error.set(None);
-        let services = services();
-        let result = auth::force_end_active_shift(
-            &services.db,
-            services.hasher.as_ref(),
-            &username.read(),
-            &password.read(),
-        );
-        match result {
-            Ok(_) => {
-                active_shift.set(None);
-                let float_minor = if cash_drawer {
-                    let Some(float) = parse_amount(&opening_float.read()) else {
-                        error.set(Some(tr("error.invalid_amount").to_string()));
-                        return;
-                    };
-                    float.minor()
-                } else {
-                    0
-                };
-                let result = auth::login(
+        let float_minor = if cash_drawer {
+            let Some(float) = parse_amount(&opening_float.read()) else {
+                error.set(Some(tr("error.invalid_amount").to_string()));
+                return;
+            };
+            float.minor()
+        } else {
+            0
+        };
+        let name = username.read().clone();
+        let secret = password.read().clone();
+        spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let services = services();
+                auth::force_end_active_shift(
                     &services.db,
                     services.hasher.as_ref(),
-                    &username.read(),
-                    &password.read(),
+                    &name,
+                    &secret,
+                )?;
+                auth::login(
+                    &services.db,
+                    services.hasher.as_ref(),
+                    &name,
+                    &secret,
                     float_minor,
-                );
-                apply_login_result(state, navigator, result, error, active_shift, lang);
+                )
+            })
+            .await;
+            match result {
+                Ok(Ok(result)) => {
+                    active_shift.set(None);
+                    apply_login_result(state, navigator, Ok(result), error, active_shift, lang);
+                }
+                Ok(Err(failure)) => approval_error.set(Some(tr(&failure.key).to_string())),
+                Err(_) => approval_error.set(Some(tr("unexpected_error").to_string())),
             }
-            Err(failure) => approval_error.set(Some(tr(&failure.key).to_string())),
-        }
+        });
     };
 
     let shift_for_modal = active_shift.read().clone();
@@ -419,22 +451,32 @@ pub fn ForgotForm() -> Element {
 
     let mut submit = move |_| {
         error.set(None);
-        let services = services();
-        let result = auth::reset_with_recovery(
-            &services.db,
-            services.hasher.as_ref(),
-            &username.read(),
-            &code.read(),
-            &password.read(),
-            &confirm.read(),
-        );
-        match result {
-            Ok(()) => {
-                state.ok("password_changed");
-                navigator.push(Route::Login {});
+        let name = username.read().clone();
+        let code_value = code.read().clone();
+        let secret = password.read().clone();
+        let confirmation = confirm.read().clone();
+        spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let services = services();
+                auth::reset_with_recovery(
+                    &services.db,
+                    services.hasher.as_ref(),
+                    &name,
+                    &code_value,
+                    &secret,
+                    &confirmation,
+                )
+            })
+            .await;
+            match result {
+                Ok(Ok(())) => {
+                    state.ok("password_changed");
+                    navigator.push(Route::Login {});
+                }
+                Ok(Err(failure)) => error.set(Some(tr(&failure.key).to_string())),
+                Err(_) => error.set(Some(tr("unexpected_error").to_string())),
             }
-            Err(failure) => error.set(Some(tr(&failure.key).to_string())),
-        }
+        });
     };
 
     rsx! {
@@ -535,23 +577,32 @@ pub fn ChangePasswordForm() -> Element {
     let submit_user = user.clone();
     let mut submit = move |_| {
         error.set(None);
-        let services = services();
-        let result = auth::complete_forced_change(
-            &services.db,
-            services.hasher.as_ref(),
-            submit_user.id,
-            &password.read(),
-            &confirm.read(),
-            &submit_user.username,
-        );
-        match result {
-            Ok(_) => {
-                state.pending_user.set(None);
-                state.ok("password_changed");
-                navigator.push(Route::Login {});
+        let user_for_change = submit_user.clone();
+        let secret = password.read().clone();
+        let confirmation = confirm.read().clone();
+        spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let services = services();
+                auth::complete_forced_change(
+                    &services.db,
+                    services.hasher.as_ref(),
+                    user_for_change.id,
+                    &secret,
+                    &confirmation,
+                    &user_for_change.username,
+                )
+            })
+            .await;
+            match result {
+                Ok(Ok(_)) => {
+                    state.pending_user.set(None);
+                    state.ok("password_changed");
+                    navigator.push(Route::Login {});
+                }
+                Ok(Err(failure)) => error.set(Some(tr(&failure.key).to_string())),
+                Err(_) => error.set(Some(tr("unexpected_error").to_string())),
             }
-            Err(failure) => error.set(Some(tr(&failure.key).to_string())),
-        }
+        });
     };
 
     rsx! {

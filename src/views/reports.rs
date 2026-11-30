@@ -21,6 +21,8 @@ struct ReportData {
     profit_minor: i64,
     gross_minor: i64,
     refunds_minor: i64,
+    /// Net of refunds for sales made in the range (sale-date cohort).
+    net_minor: i64,
 }
 
 fn status_tone(status: SaleStatus) -> &'static str {
@@ -35,18 +37,21 @@ fn today_input() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
-fn export_dialog(file_name: &str, contents: &str) -> Result<(), String> {
+/// Returns `true` only when a file was actually written; a canceled dialog is
+/// `Ok(false)` so callers don't report a false success.
+fn export_dialog(file_name: &str, contents: &str) -> Result<bool, String> {
     let path = rfd::FileDialog::new()
         .add_filter("CSV", &["csv"])
         .set_file_name(file_name)
         .save_file();
     let Some(mut path) = path else {
-        return Ok(());
+        return Ok(false);
     };
     if path.extension().is_none() {
         path.set_extension("csv");
     }
-    reports::write_export(&path, contents).map_err(|error| error.key)
+    reports::write_export(&path, contents).map_err(|error| error.key)?;
+    Ok(true)
 }
 
 #[component]
@@ -82,6 +87,7 @@ pub fn ReportsPage() -> Element {
                             profit_minor: 0,
                             gross_minor: 0,
                             refunds_minor: 0,
+                            net_minor: 0,
                         });
                     };
                     let from = crate::platform::clock::parse_date_start(&applied.0)?;
@@ -112,10 +118,16 @@ pub fn ReportsPage() -> Element {
                             limit: 500,
                         },
                     )?;
-                    let shifts = reports::shift_summaries(&actor, &db, applied.2, 50)?;
+                    let shifts = reports::shift_summaries(&actor, &db, applied.2, from, to, 50)?;
                     let profit_minor = reports::profit(&actor, &db, from, to)?;
                     let gross_minor = sales.iter().map(|sale| sale.total_minor).sum();
+                    // Refunds are listed by refund date; net revenue must be
+                    // the sale-date cohort so the cards do not mix cohorts.
                     let refunds_minor = returns.iter().map(|ret| ret.total_minor).sum();
+                    let net_minor = {
+                        let conn = db.lock()?;
+                        crate::data::sales::net_totals(&conn, from, to)?.0
+                    };
                     Ok(ReportData {
                         sales,
                         returns,
@@ -123,6 +135,7 @@ pub fn ReportsPage() -> Element {
                         profit_minor,
                         gross_minor,
                         refunds_minor,
+                        net_minor,
                     })
                 },
             )
@@ -238,14 +251,14 @@ pub fn ReportsPage() -> Element {
                         StatCard {
                             label: tr("returns_total").to_string(),
                             value: crate::domain::money::format_minor(bundle.refunds_minor),
-                            hint: Some(symbol.clone()),
+                            hint: Some(format!("{} · {}", symbol, tr("by_refund_date"))),
                             tone: Some("tone-red".to_string()),
                             icon: Some("trending-down".to_string()),
                         }
                         StatCard {
                             label: tr("net_revenue").to_string(),
-                            value: crate::domain::money::format_minor(bundle.gross_minor - bundle.refunds_minor),
-                            hint: Some(symbol.clone()),
+                            value: crate::domain::money::format_minor(bundle.net_minor),
+                            hint: Some(format!("{} · {}", symbol, tr("by_sale_date"))),
                             tone: Some("tone-blue".to_string()),
                             icon: Some("wallet".to_string()),
                         }
@@ -268,10 +281,10 @@ pub fn ReportsPage() -> Element {
                                 onclick: {
                                     let contents = reports::sales_csv(&bundle.sales);
                                     move |_| {
-                                        if let Err(failure) = export_dialog("sales-report.csv", &contents) {
-                                            export_error(failure);
-                                        } else {
-                                            state.ok("export_saved");
+                                        match export_dialog("sales-report.csv", &contents) {
+                                            Ok(true) => state.ok("export_saved"),
+                                            Ok(false) => {}
+                                            Err(failure) => export_error(failure),
                                         }
                                     }
                                 },
@@ -328,10 +341,10 @@ pub fn ReportsPage() -> Element {
                                 onclick: {
                                     let contents = reports::returns_csv(&bundle.returns);
                                     move |_| {
-                                        if let Err(failure) = export_dialog("returns-report.csv", &contents) {
-                                            export_error(failure);
-                                        } else {
-                                            state.ok("export_saved");
+                                        match export_dialog("returns-report.csv", &contents) {
+                                            Ok(true) => state.ok("export_saved"),
+                                            Ok(false) => {}
+                                            Err(failure) => export_error(failure),
                                         }
                                     }
                                 },
@@ -381,10 +394,10 @@ pub fn ReportsPage() -> Element {
                                 onclick: {
                                     let contents = reports::shifts_csv(&bundle.shifts);
                                     move |_| {
-                                        if let Err(failure) = export_dialog("shifts-report.csv", &contents) {
-                                            export_error(failure);
-                                        } else {
-                                            state.ok("export_saved");
+                                        match export_dialog("shifts-report.csv", &contents) {
+                                            Ok(true) => state.ok("export_saved"),
+                                            Ok(false) => {}
+                                            Err(failure) => export_error(failure),
                                         }
                                     }
                                 },
@@ -458,10 +471,10 @@ pub fn ReportsPage() -> Element {
                                     match result {
                                         Ok(items) => {
                                             let contents = reports::inventory_csv(&items);
-                                            if let Err(failure) = export_dialog("inventory-report.csv", &contents) {
-                                                export_error(failure);
-                                            } else {
-                                                state.ok("export_saved");
+                                            match export_dialog("inventory-report.csv", &contents) {
+                                                Ok(true) => state.ok("export_saved"),
+                                                Ok(false) => {}
+                                                Err(failure) => export_error(failure),
                                             }
                                         }
                                         Err(failure) => error.set(Some(tr(&failure.key).to_string())),

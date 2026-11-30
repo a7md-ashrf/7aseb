@@ -28,7 +28,6 @@ pub struct Settings {
     pub auto_backup_daily: bool,
     pub receipt_print_automatically: bool,
     pub low_stock_visible_on_dashboard: bool,
-    pub business_day_mode: String,
 }
 
 pub const DEFAULT_ROWS: &[(&str, &str)] = &[
@@ -59,7 +58,6 @@ pub const DEFAULT_ROWS: &[(&str, &str)] = &[
     ("auto_backup_daily", "1"),
     ("receipt_print_automatically", "0"),
     ("low_stock_visible_on_dashboard", "1"),
-    ("business_day_mode", "local_midnight"),
 ];
 
 fn parse_bool(value: &str, default: bool) -> bool {
@@ -130,7 +128,6 @@ impl Settings {
             auto_backup_daily: boolean("auto_backup_daily"),
             receipt_print_automatically: boolean("receipt_print_automatically"),
             low_stock_visible_on_dashboard: boolean("low_stock_visible_on_dashboard"),
-            business_day_mode: with_default("business_day_mode"),
         }
     }
 
@@ -176,7 +173,6 @@ impl Settings {
             "low_stock_visible_on_dashboard",
             bool_str(self.low_stock_visible_on_dashboard),
         );
-        put("business_day_mode", self.business_day_mode.clone());
         map
     }
 

@@ -14,6 +14,9 @@ use crate::platform::clock::{day_range_utc, format_datetime, now_ms};
 pub struct DashboardStats {
     pub today_sales_count: i64,
     pub today_gross_minor: i64,
+    /// Gross minus refunded amounts (reconciled with sale lines).
+    pub today_net_minor: i64,
+    pub today_net_tax_minor: i64,
     pub today_tax_minor: i64,
     pub today_discount_minor: i64,
     pub today_refunds_count: i64,
@@ -33,6 +36,7 @@ pub fn dashboard(actor: &Actor, db: &Db) -> AppResult<DashboardStats> {
     let conn = db.lock()?;
     let (today_sales_count, today_gross_minor, today_tax_minor, today_discount_minor) =
         sales_repo::range_totals(&conn, from, to)?;
+    let (today_net_minor, today_net_tax_minor) = sales_repo::net_totals(&conn, from, to)?;
     let (today_refunds_count, today_refund_total_minor, _) =
         returns_repo::range_total(&conn, from, to)?;
     let active_shift = shifts::current_open(&conn)?;
@@ -43,6 +47,8 @@ pub fn dashboard(actor: &Actor, db: &Db) -> AppResult<DashboardStats> {
     Ok(DashboardStats {
         today_sales_count,
         today_gross_minor,
+        today_net_minor,
+        today_net_tax_minor,
         today_tax_minor,
         today_discount_minor,
         today_refunds_count,
@@ -95,9 +101,11 @@ pub fn shift_summaries(
     actor: &Actor,
     db: &Db,
     user_id: Option<i64>,
+    from: i64,
+    to: i64,
     limit: i64,
 ) -> AppResult<Vec<ShiftSummary>> {
-    crate::services::shifts::summaries(db, actor, user_id, limit)
+    crate::services::shifts::summaries(db, actor, user_id, from, to, limit)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -188,6 +196,24 @@ fn csv_row(fields: &[String]) -> String {
         .join(",")
 }
 
+/// Numeric fields still need quoting when they contain thousands separators,
+/// but must NOT be prefixed with `'` (that would turn numbers into text).
+fn csv_number(value: String) -> String {
+    if value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value
+    }
+}
+
+fn csv_amount(minor: i64) -> String {
+    csv_number(crate::domain::money::format_minor(minor))
+}
+
+fn csv_joined(fields: Vec<String>) -> String {
+    fields.join(",")
+}
+
 fn with_bom(rows: Vec<String>) -> String {
     format!("\u{feff}{}\n", rows.join("\r\n"))
 }
@@ -205,16 +231,16 @@ pub fn sales_csv(sales: &[Sale]) -> String {
         "الحالة".into(),
     ])];
     for sale in sales {
-        rows.push(csv_row(&[
-            sale.receipt_no.clone(),
-            format_datetime(sale.created_at),
-            sale.cashier_name.clone(),
-            crate::domain::money::format_minor(sale.subtotal_minor),
-            crate::domain::money::format_minor(sale.discount_total_minor),
-            crate::domain::money::format_minor(sale.tax_total_minor),
-            crate::domain::money::format_minor(sale.total_minor),
-            sale.payment_method.as_str().to_string(),
-            sale.status.as_str().to_string(),
+        rows.push(csv_joined(vec![
+            csv_escape(&sale.receipt_no),
+            csv_escape(&format_datetime(sale.created_at)),
+            csv_escape(&sale.cashier_name),
+            csv_amount(sale.subtotal_minor),
+            csv_amount(sale.discount_total_minor),
+            csv_amount(sale.tax_total_minor),
+            csv_amount(sale.total_minor),
+            csv_escape(sale.payment_method.as_str()),
+            csv_escape(sale.status.as_str()),
         ]));
     }
     with_bom(rows)
@@ -231,14 +257,14 @@ pub fn returns_csv(returns: &[Return]) -> String {
         "السبب".into(),
     ])];
     for ret in returns {
-        rows.push(csv_row(&[
-            ret.return_no.clone(),
-            ret.sale_receipt_no.clone(),
-            format_datetime(ret.created_at),
-            ret.processed_by_name.clone(),
-            crate::domain::money::format_minor(ret.total_minor),
-            ret.payment_method.as_str().to_string(),
-            ret.reason.clone(),
+        rows.push(csv_joined(vec![
+            csv_escape(&ret.return_no),
+            csv_escape(&ret.sale_receipt_no),
+            csv_escape(&format_datetime(ret.created_at)),
+            csv_escape(&ret.processed_by_name),
+            csv_amount(ret.total_minor),
+            csv_escape(ret.payment_method.as_str()),
+            csv_escape(&ret.reason),
         ]));
     }
     with_bom(rows)
@@ -258,20 +284,20 @@ pub fn inventory_csv(products: &[crate::domain::product::Product]) -> String {
         "نشط".into(),
     ])];
     for product in products {
-        rows.push(csv_row(&[
-            product.sku.clone(),
-            product.barcode.clone().unwrap_or_default(),
-            product.name.clone(),
-            product.category_name.clone().unwrap_or_default(),
-            crate::domain::money::format_minor(product.price_minor),
+        rows.push(csv_joined(vec![
+            csv_escape(&product.sku),
+            csv_escape(product.barcode.as_deref().unwrap_or_default()),
+            csv_escape(&product.name),
+            csv_escape(product.category_name.as_deref().unwrap_or_default()),
+            csv_amount(product.price_minor),
             product
                 .discount_price_minor
-                .map(crate::domain::money::format_minor)
+                .map(csv_amount)
                 .unwrap_or_default(),
-            crate::domain::money::format_minor(product.cost_minor),
-            product.stock_qty.to_string(),
-            product.reorder_level.to_string(),
-            if product.is_active { "1" } else { "0" }.to_string(),
+            csv_amount(product.cost_minor),
+            csv_number(product.stock_qty.to_string()),
+            csv_number(product.reorder_level.to_string()),
+            csv_number(if product.is_active { "1" } else { "0" }.to_string()),
         ]));
     }
     with_bom(rows)
@@ -294,30 +320,26 @@ pub fn shifts_csv(summaries: &[ShiftSummary]) -> String {
     ])];
     for summary in summaries {
         let shift = &summary.shift;
-        rows.push(csv_row(&[
-            shift.id.to_string(),
-            shift.user_name.clone(),
-            format_datetime(shift.started_at),
-            shift.ended_at.map(format_datetime).unwrap_or_default(),
-            crate::domain::money::format_minor(shift.opening_float_minor),
-            crate::domain::money::format_minor(summary.cash_sales_minor),
-            crate::domain::money::format_minor(summary.card_sales_minor),
-            crate::domain::money::format_minor(summary.cash_refunds_minor),
-            crate::domain::money::format_minor(summary.expected_cash_minor),
+        rows.push(csv_joined(vec![
+            csv_number(shift.id.to_string()),
+            csv_escape(&shift.user_name),
+            csv_escape(&format_datetime(shift.started_at)),
+            csv_escape(&shift.ended_at.map(format_datetime).unwrap_or_default()),
+            csv_amount(shift.opening_float_minor),
+            csv_amount(summary.cash_sales_minor),
+            csv_amount(summary.card_sales_minor),
+            csv_amount(summary.cash_refunds_minor),
+            csv_amount(summary.expected_cash_minor),
             summary
                 .counted_cash_minor
-                .map(crate::domain::money::format_minor)
+                .map(csv_amount)
                 .unwrap_or_default(),
-            summary
-                .variance_minor
-                .map(crate::domain::money::format_minor)
-                .unwrap_or_default(),
-            if shift.is_open {
+            summary.variance_minor.map(csv_amount).unwrap_or_default(),
+            csv_escape(if shift.is_open {
                 "مفتوحة"
             } else {
                 "مغلقة"
-            }
-            .to_string(),
+            }),
         ]));
     }
     with_bom(rows)
@@ -339,5 +361,9 @@ mod tests {
         assert_eq!(csv_escape("a\"b"), "\"a\"\"b\"");
         assert_eq!(csv_escape("=1+1"), "'=1+1");
         assert_eq!(csv_escape("-2.50"), "'-2.50");
+        // Numeric fields keep their numeric meaning, including negatives.
+        assert_eq!(csv_number("-2.50".to_string()), "-2.50");
+        assert_eq!(csv_amount(-250), "-2.50");
+        assert_eq!(csv_number("1,234.56".to_string()), "\"1,234.56\"");
     }
 }

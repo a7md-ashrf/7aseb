@@ -84,7 +84,9 @@ pub fn set_stock(
     db.txn(|tx| {
         let product = products::find(tx, product_id)?
             .ok_or_else(|| AppError::new("error.product_missing"))?;
-        let delta = new_stock - product.stock_qty;
+        let delta = new_stock
+            .checked_sub(product.stock_qty)
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
         if delta == 0 {
             return Err(AppError::new("error.stock_no_change"));
         }
@@ -188,6 +190,10 @@ pub fn repair_reconciliation(actor: &Actor, db: &Db) -> AppResult<usize> {
             } else {
                 // Negative ledger: clamp stock to zero and compensate the ledger
                 // back to zero with a single balancing movement.
+                let balancing_delta = mismatch
+                    .ledger_sum
+                    .checked_neg()
+                    .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
                 stock::sync_cached_stock(tx, mismatch.product_id, 0, now)?;
                 tx.execute(
                     "INSERT INTO stock_movements(
@@ -196,7 +202,7 @@ pub fn repair_reconciliation(actor: &Actor, db: &Db) -> AppResult<usize> {
                      ) VALUES (?1, ?2, 0, 'adjustment', NULL, NULL, ?3, ?4, ?5)",
                     rusqlite::params![
                         mismatch.product_id,
-                        -mismatch.ledger_sum,
+                        balancing_delta,
                         actor.user_id,
                         "تسوية تلقائية لمطابقة سجل المخزون",
                         now

@@ -559,12 +559,19 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
             };
             match catalog::create_product(&actor, &services().db, new) {
                 Ok(product) => {
-                    if let Some(bytes) = image_bytes.read().clone() {
-                        let _ =
-                            catalog::set_product_image(&actor, &services().db, product.id, &bytes);
-                    }
+                    let image_failed = match image_bytes.read().clone() {
+                        Some(bytes) => {
+                            catalog::set_product_image(&actor, &services().db, product.id, &bytes)
+                                .is_err()
+                        }
+                        None => false,
+                    };
                     busy.set(false);
-                    state.ok("product_saved");
+                    if image_failed {
+                        state.fail("error.image_save");
+                    } else {
+                        state.ok("product_saved");
+                    }
                     navigator.push(Route::Products {});
                 }
                 Err(failure) => {

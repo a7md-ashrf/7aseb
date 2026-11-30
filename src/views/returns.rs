@@ -35,26 +35,24 @@ fn set_quantity(quantities: &mut HashMap<i64, i64>, id: i64, value: i64) {
 
 fn lookup_by_receipt(
     actor: &crate::domain::user::Actor,
-    state: &AppState,
+    _state: &AppState,
     receipt_no: &str,
 ) -> Result<(SaleDetail, ReturnEligibility), crate::domain::errors::AppError> {
-    let settings = state.settings.read().clone();
     let db = &services().db;
-    let detail = returns::lookup_by_receipt(db, receipt_no.trim())?;
-    let eligibility = returns::eligibility(actor, db, detail.sale.id, &settings, false)?;
+    let detail = returns::lookup_by_receipt(actor, db, receipt_no.trim())?;
+    let eligibility = returns::eligibility(actor, db, detail.sale.id, false)?;
     Ok((detail, eligibility))
 }
 
 fn lookup_sale(
     actor: &crate::domain::user::Actor,
-    state: &AppState,
+    _state: &AppState,
     sale_id: i64,
     receiptless: bool,
 ) -> Result<(SaleDetail, ReturnEligibility), crate::domain::errors::AppError> {
-    let settings = state.settings.read().clone();
     let db = &services().db;
     let detail = returns::find_sale(actor, db, sale_id)?;
-    let eligibility = returns::eligibility(actor, db, sale_id, &settings, receiptless)?;
+    let eligibility = returns::eligibility(actor, db, sale_id, receiptless)?;
     Ok((detail, eligibility))
 }
 
@@ -82,7 +80,6 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let symbol = state.settings.read().currency_symbol.clone();
-    let settings = state.settings.read().clone();
 
     let mut receipt_no = use_signal(String::new);
     let mut receiptless = use_signal(|| false);
@@ -249,10 +246,6 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
         }
         let request = ReturnRequest {
             sale_id: elig.sale_id,
-            receipt_no: sale
-                .read()
-                .as_ref()
-                .map(|detail| detail.sale.receipt_no.clone()),
             items: selected,
             reason: reason_value,
             note: {
@@ -267,13 +260,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
         };
         busy.set(true);
         error.set(None);
-        let result = returns::create_return(
-            &actor,
-            &services().db,
-            services().hasher.as_ref(),
-            &settings,
-            &request,
-        );
+        let result = returns::create_return(&actor, &services().db, &request);
         busy.set(false);
         match result {
             Ok(detail) => {
@@ -492,7 +479,6 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                                             tr { key: "{line_id}",
                                                 td {
                                                     strong { "{line.name}" }
-                                                    div { class: "muted small", "{line.unit}" }
                                                 }
                                                 td { dir: "ltr", "{line.sold_quantity}" }
                                                 td { dir: "ltr", "{remaining}" }
@@ -529,7 +515,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                                                             onclick: move |_| {
                                                                 quantities.with_mut(|map| {
                                                                     let current = map.get(&line_id).copied().unwrap_or(0);
-                                                                    set_quantity(map, line_id, current + 1);
+                                                                    set_quantity(map, line_id, current.saturating_add(1).min(remaining));
                                                                 });
                                                             },
                                                             Icon { name: "plus", size: 14 }

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use rusqlite::backup::Backup;
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::domain::errors::{err_detail, AppError, AppResult};
 use crate::platform::clock::now_ms;
@@ -22,6 +22,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0004_drop_product_unit",
         include_str!("migrations/0004_drop_product_unit.sql"),
+    ),
+    (
+        "0005_cleanup_and_invariants",
+        include_str!("migrations/0005_cleanup_and_invariants.sql"),
     ),
 ];
 
@@ -67,6 +71,9 @@ impl Db {
 
         migrate(&conn)?;
         quick_check(&conn)?;
+        for issue in check_app_invariants(&conn)? {
+            tracing::warn!(issue = %issue, "application invariant violation");
+        }
 
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -96,7 +103,11 @@ impl Db {
     /// Run a closure inside a single transaction. The closure must not panic.
     pub fn txn<T>(&self, f: impl FnOnce(&Transaction<'_>) -> AppResult<T>) -> AppResult<T> {
         let mut guard = self.lock()?;
-        let tx = guard.transaction().map_err(AppError::from)?;
+        // All writers acquire the write lock up front: read-then-write sequences
+        // inside a transaction cannot race once another process is involved.
+        let tx = guard
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(AppError::from)?;
         let value = f(&tx)?;
         tx.commit().map_err(AppError::from)?;
         Ok(value)
@@ -138,10 +149,17 @@ impl Db {
     /// Copy the live database into `destination` using the SQLite backup API.
     pub fn backup_to(&self, destination: &Path) -> AppResult<()> {
         if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent)?;
+            crate::platform::paths::create_private_dir(parent)?;
         }
         let source = self.lock()?;
         let mut target = Connection::open(destination).map_err(AppError::from)?;
+        // Backups contain password hashes and all sales data; never leave a
+        // user-chosen backup folder's files readable by other local users.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(destination, std::fs::Permissions::from_mode(0o600));
+        }
         {
             let backup = Backup::new(&source, &mut target).map_err(AppError::from)?;
             backup
@@ -229,6 +247,24 @@ fn ensure_supported_schema_versions(applied: &HashSet<String>) -> AppResult<()> 
             format!("unsupported schema migration {unknown}"),
         ));
     }
+    // Applied versions must be a prefix of `MIGRATIONS`. A gap (or an empty
+    // table alongside existing tables) would make `migrate` re-apply a
+    // migration to an already-migrated schema after a restore.
+    let expected: HashSet<&str> = MIGRATIONS
+        .iter()
+        .take(applied.len())
+        .map(|(version, _)| *version)
+        .collect();
+    if applied.len() != expected.len()
+        || applied
+            .iter()
+            .any(|version| !expected.contains(version.as_str()))
+    {
+        return Err(err_detail(
+            "error.schema_unsupported",
+            "non-contiguous schema migrations",
+        ));
+    }
     Ok(())
 }
 
@@ -290,6 +326,48 @@ fn migrate(conn: &Connection) -> AppResult<()> {
     Ok(())
 }
 
+/// Cross-table invariants that SQLite cannot express with a simple CHECK.
+/// Returns human-readable violation summaries instead of failing startup: a
+/// restored/legacy database may contain old inconsistencies that should be
+/// surfaced and repaired, not made invisible.
+pub fn check_app_invariants(conn: &Connection) -> AppResult<Vec<String>> {
+    let checks: [(&str, &str); 5] = [
+        (
+            "refund_exceeds_sale_line",
+            "SELECT COUNT(*) FROM sale_items
+             WHERE refunded_quantity > quantity OR refunded_amount_minor > final_amount_minor",
+        ),
+        (
+            "return_total_mismatch",
+            "SELECT COUNT(*) FROM returns r WHERE r.total_minor <>
+             COALESCE((SELECT SUM(refund_amount_minor) FROM return_items ri WHERE ri.return_id = r.id), 0)",
+        ),
+        (
+            "sale_total_mismatch",
+            "SELECT COUNT(*) FROM sales s WHERE s.total_minor <>
+             COALESCE((SELECT SUM(final_amount_minor) FROM sale_items si WHERE si.sale_id = s.id), 0)",
+        ),
+        (
+            "open_shift_with_end_time",
+            "SELECT COUNT(*) FROM shifts WHERE is_open = 1 AND ended_at IS NOT NULL",
+        ),
+        (
+            "invalid_receipt_sequence",
+            "SELECT COUNT(*) FROM receipt_counters WHERE next_sequence < 1",
+        ),
+    ];
+    let mut issues = Vec::new();
+    for (name, sql) in checks {
+        let count: i64 = conn
+            .query_row(sql, [], |row| row.get(0))
+            .map_err(AppError::from)?;
+        if count > 0 {
+            issues.push(format!("{name}: {count}"));
+        }
+    }
+    Ok(issues)
+}
+
 fn quick_check(conn: &Connection) -> AppResult<()> {
     let result: String = conn
         .query_row("PRAGMA quick_check", [], |row| row.get(0))
@@ -331,6 +409,18 @@ pub fn validate_backup_file(path: &Path) -> AppResult<()> {
         .map_err(|e| err_detail("error.backup_invalid", e.to_string()))?;
     if !check.eq_ignore_ascii_case("ok") {
         return Err(err_detail("error.backup_invalid", check));
+    }
+    let mut violations = conn
+        .prepare("PRAGMA foreign_key_check")
+        .map_err(|e| err_detail("error.backup_invalid", e.to_string()))?;
+    let rows = violations
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| err_detail("error.backup_invalid", e.to_string()))?;
+    if let Some(first) = rows.map_while(Result::ok).next() {
+        return Err(err_detail(
+            "error.backup_invalid",
+            format!("foreign key violation in {first}"),
+        ));
     }
     for table in [
         "users",
@@ -397,7 +487,18 @@ mod tests {
         let count: i64 = guard
             .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))
             .unwrap();
-        assert!(count >= 25);
+        assert!(count >= 23);
+        let dead: i64 = guard
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE key IN (
+                    'allow_cashier_returns', 'refund_admin_threshold_minor',
+                    'manager_override_enabled', 'require_receipt_for_cashier_return',
+                    'business_day_mode')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(dead, 0);
         let fts: i64 = guard
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE name='product_fts'",
@@ -448,6 +549,103 @@ mod tests {
             "error.backup_invalid"
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn cleanup_migration_guards_invariants() {
+        let db = test_db();
+        let conn = db.lock().unwrap();
+        let now = now_ms();
+
+        let columns: Vec<String> = conn
+            .prepare("PRAGMA table_info(users)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        assert!(!columns.iter().any(|name| name == "failed_login_count"));
+        assert!(!columns.iter().any(|name| name == "locked_until"));
+
+        conn.execute(
+            "INSERT INTO users(username, display_name, password_hash, role, created_at, updated_at)
+             VALUES ('u', 'U', 'h', 'admin', ?1, ?1)",
+            [now],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO products(sku, name, price_minor, created_at, updated_at)
+                 VALUES ('', 'Bad', 100, ?1, ?1)",
+                [now],
+            )
+            .is_err());
+        conn.execute(
+            "INSERT INTO products(sku, name, price_minor, created_at, updated_at)
+             VALUES ('P1', 'Test', 100, ?1, ?1)",
+            [now],
+        )
+        .unwrap();
+
+        assert!(conn
+            .execute(
+                "INSERT INTO shifts(user_id, started_at, is_open, opening_float_minor)
+                 VALUES (1, ?1, 1, -1)",
+                [now],
+            )
+            .is_err());
+        conn.execute(
+            "INSERT INTO shifts(user_id, started_at, is_open, opening_float_minor)
+             VALUES (1, ?1, 1, 0)",
+            [now],
+        )
+        .unwrap();
+
+        conn.execute(
+            "INSERT INTO sales(receipt_no, shift_id, cashier_id, subtotal_minor,
+                discount_total_minor, tax_total_minor, total_minor, payment_method,
+                status, return_window_days, tax_rate_bps, tax_inclusive, created_at)
+             VALUES ('R1', 1, 1, 100, 0, 0, 100, 'cash', 'completed', 3, 0, 1, ?1)",
+            [now],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sale_items(sale_id, product_id, name_snapshot, sku_snapshot,
+                unit_snapshot, unit_price_minor, discount_minor, quantity, tax_minor,
+                final_amount_minor, cost_snapshot_minor)
+             VALUES (1, 1, 'Test', 'P1', '', 100, 0, 2, 0, 100, 0)",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "UPDATE sale_items SET refunded_quantity = 3 WHERE id = 1",
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "UPDATE sale_items SET refunded_quantity = 1, refunded_amount_minor = 101
+                 WHERE id = 1",
+                []
+            )
+            .is_err());
+
+        conn.execute(
+            "INSERT INTO categories(name, normalized_name, created_at, updated_at)
+             VALUES ('A', 'a', ?1, ?1)",
+            [now],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO categories(name, normalized_name, created_at, updated_at)
+                 VALUES ('a', 'a', ?1, ?1)",
+                [now],
+            )
+            .is_err());
+
+        assert!(check_app_invariants(&conn).unwrap().is_empty());
     }
 
     #[test]

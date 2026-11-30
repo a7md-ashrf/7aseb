@@ -78,9 +78,16 @@ pub fn DashboardPage() -> Element {
                             icon: Some("trending-up".to_string()),
                         }
                         StatCard {
+                            label: tr("today_net_sales").to_string(),
+                            value: crate::domain::money::format_minor(data.today_net_minor),
+                            hint: Some(format!("{}: {} · {}", tr("tax"), crate::domain::money::format_minor(data.today_net_tax_minor), tr("by_sale_date"))),
+                            tone: Some("tone-blue".to_string()),
+                            icon: Some("coins".to_string()),
+                        }
+                        StatCard {
                             label: tr("today_refunds").to_string(),
                             value: format!("{} / {}", data.today_refunds_count, crate::domain::money::format_minor(data.today_refund_total_minor)),
-                            hint: Some(symbol.clone()),
+                            hint: Some(format!("{} · {}", symbol, tr("by_refund_date"))),
                             tone: Some("tone-red".to_string()),
                             icon: Some("trending-down".to_string()),
                         }

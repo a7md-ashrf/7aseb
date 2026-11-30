@@ -113,7 +113,7 @@ pub fn insert_item(conn: &Connection, sale_id: i64, line: &PricedLine) -> AppRes
             line.product_id,
             line.name,
             line.sku,
-            line.unit,
+            "", // `unit_snapshot` is retained for old receipts; new sales have no unit.
             line.unit_price_minor,
             line.discount_minor,
             line.quantity,
@@ -249,8 +249,9 @@ pub fn apply_refund(
 
 pub fn range_totals(conn: &Connection, from: i64, to: i64) -> AppResult<(i64, i64, i64, i64)> {
     conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(total_minor), 0), COALESCE(SUM(tax_total_minor), 0),
-                COALESCE(SUM(discount_total_minor), 0)
+        "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0),
+                COALESCE(CAST(SUM(tax_total_minor) AS INTEGER), 0),
+                COALESCE(CAST(SUM(discount_total_minor) AS INTEGER), 0)
          FROM sales WHERE created_at >= ?1 AND created_at < ?2",
         params![from, to],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
@@ -258,16 +259,36 @@ pub fn range_totals(conn: &Connection, from: i64, to: i64) -> AppResult<(i64, i6
     .map_err(AppError::from)
 }
 
+/// Net sales and net tax for a date range: sale lines minus everything already
+/// refunded. `range_totals` deliberately reports gross sales + refunds
+/// separately; this provides the reconciled net figures.
+pub fn net_totals(conn: &Connection, from: i64, to: i64) -> AppResult<(i64, i64)> {
+    conn.query_row(
+        "SELECT COALESCE(CAST(SUM(si.final_amount_minor - si.refunded_amount_minor) AS INTEGER), 0),
+                COALESCE(CAST(SUM(
+                    CASE WHEN si.refunded_quantity >= si.quantity THEN 0
+                    ELSE (si.tax_minor * (si.quantity - si.refunded_quantity)
+                          + (si.quantity / 2)) / si.quantity
+                    END
+                ) AS INTEGER), 0)
+         FROM sale_items si JOIN sales s ON s.id = si.sale_id
+         WHERE s.created_at >= ?1 AND s.created_at < ?2",
+        params![from, to],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .map_err(AppError::from)
+}
+
 pub fn profit_range(conn: &Connection, from: i64, to: i64) -> AppResult<i64> {
     conn.query_row(
-        "SELECT COALESCE(SUM(
+        "SELECT COALESCE(CAST(SUM(
             CASE
                 WHEN si.refunded_quantity >= si.quantity THEN 0
                 ELSE (si.final_amount_minor - si.refunded_amount_minor)
                      - (((si.tax_minor * (si.quantity - si.refunded_quantity)) + (si.quantity / 2)) / si.quantity)
                      - ((si.quantity - si.refunded_quantity) * si.cost_snapshot_minor)
             END
-         ), 0)
+         ) AS INTEGER), 0)
          FROM sale_items si JOIN sales s ON s.id = si.sale_id
          WHERE s.created_at >= ?1 AND s.created_at < ?2",
         params![from, to],

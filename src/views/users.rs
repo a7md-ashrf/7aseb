@@ -356,10 +356,6 @@ fn UserRow(
     let force = user.clone();
     let active = user.is_active;
     let is_self = Some(user.id) == current_user_id;
-    let locked = user
-        .locked_until
-        .map(|until| until > crate::platform::clock::now_ms())
-        .unwrap_or(false);
     rsx! {
         tr {
             td {
@@ -370,12 +366,7 @@ fn UserRow(
             }
             td { dir: "ltr", "{user.username}" }
             td {
-                if locked {
-                    Badge {
-                        label: tr("auth.locked").to_string(),
-                        tone: Some("danger".to_string()),
-                    }
-                } else if active {
+                if active {
                     Badge {
                         label: tr("active").to_string(),
                         tone: Some("success".to_string()),

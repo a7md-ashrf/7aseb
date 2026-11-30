@@ -79,7 +79,7 @@ pub fn compute_expected_cash(conn: &Connection, shift_id: i64) -> AppResult<i64>
         .map_err(AppError::from)?;
     let cash_sales: i64 = conn
         .query_row(
-            "SELECT COALESCE(SUM(total_minor), 0) FROM sales
+            "SELECT COALESCE(CAST(SUM(total_minor) AS INTEGER), 0) FROM sales
              WHERE shift_id = ?1 AND payment_method = 'cash'",
             [shift_id],
             |row| row.get(0),
@@ -87,13 +87,16 @@ pub fn compute_expected_cash(conn: &Connection, shift_id: i64) -> AppResult<i64>
         .map_err(AppError::from)?;
     let cash_refunds: i64 = conn
         .query_row(
-            "SELECT COALESCE(SUM(total_minor), 0) FROM returns
+            "SELECT COALESCE(CAST(SUM(total_minor) AS INTEGER), 0) FROM returns
              WHERE shift_id = ?1 AND payment_method = 'cash'",
             [shift_id],
             |row| row.get(0),
         )
         .map_err(AppError::from)?;
-    Ok(opening + cash_sales - cash_refunds)
+    opening
+        .checked_add(cash_sales)
+        .and_then(|value| value.checked_sub(cash_refunds))
+        .ok_or_else(|| AppError::new("error.numeric_overflow"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -165,26 +168,34 @@ pub fn close_stale(conn: &Connection, now: i64) -> AppResult<Vec<Shift>> {
     Ok(closed)
 }
 
-pub fn list_all(conn: &Connection, limit: i64) -> AppResult<Vec<Shift>> {
+pub fn list_all(conn: &Connection, from: i64, to: i64, limit: i64) -> AppResult<Vec<Shift>> {
     let sql = format!(
         "SELECT {SHIFT_COLUMNS} FROM shifts s JOIN users u ON u.id = s.user_id
-         ORDER BY s.started_at DESC LIMIT ?1"
+         WHERE s.started_at >= ?1 AND s.started_at < ?2
+         ORDER BY s.started_at DESC LIMIT ?3"
     );
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
     let rows = stmt
-        .query_map([limit.clamp(1, 5000)], map_shift)
+        .query_map(params![from, to, limit.clamp(1, 5000)], map_shift)
         .map_err(AppError::from)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
 
-pub fn list_for_user(conn: &Connection, user_id: i64, limit: i64) -> AppResult<Vec<Shift>> {
+pub fn list_for_user(
+    conn: &Connection,
+    user_id: i64,
+    from: i64,
+    to: i64,
+    limit: i64,
+) -> AppResult<Vec<Shift>> {
     let sql = format!(
         "SELECT {SHIFT_COLUMNS} FROM shifts s JOIN users u ON u.id = s.user_id
-         WHERE s.user_id = ?1 ORDER BY s.started_at DESC LIMIT ?2"
+         WHERE s.user_id = ?1 AND s.started_at >= ?2 AND s.started_at < ?3
+         ORDER BY s.started_at DESC LIMIT ?4"
     );
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
     let rows = stmt
-        .query_map(params![user_id, limit.clamp(1, 5000)], map_shift)
+        .query_map(params![user_id, from, to, limit.clamp(1, 5000)], map_shift)
         .map_err(AppError::from)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
@@ -192,9 +203,9 @@ pub fn list_for_user(conn: &Connection, user_id: i64, limit: i64) -> AppResult<V
 pub fn summary(conn: &Connection, shift: Shift) -> AppResult<ShiftSummary> {
     let (sales_count, gross, cash_sales, card_sales): (i64, i64, i64, i64) = conn
         .query_row(
-            "SELECT COUNT(*), COALESCE(SUM(total_minor), 0),
-                    COALESCE(SUM(CASE WHEN payment_method='cash' THEN total_minor ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN payment_method='card' THEN total_minor ELSE 0 END), 0)
+            "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0),
+                    COALESCE(CAST(SUM(CASE WHEN payment_method='cash' THEN total_minor ELSE 0 END) AS INTEGER), 0),
+                    COALESCE(CAST(SUM(CASE WHEN payment_method='card' THEN total_minor ELSE 0 END) AS INTEGER), 0)
              FROM sales WHERE shift_id = ?1",
             [shift.id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
@@ -202,16 +213,38 @@ pub fn summary(conn: &Connection, shift: Shift) -> AppResult<ShiftSummary> {
         .map_err(AppError::from)?;
     let (refunds_count, refunds_total, cash_refunds): (i64, i64, i64) = conn
         .query_row(
-            "SELECT COUNT(*), COALESCE(SUM(total_minor), 0),
-                    COALESCE(SUM(CASE WHEN payment_method='cash' THEN total_minor ELSE 0 END), 0)
+            "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0),
+                    COALESCE(CAST(SUM(CASE WHEN payment_method='cash' THEN total_minor ELSE 0 END) AS INTEGER), 0)
              FROM returns WHERE shift_id = ?1",
             [shift.id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(AppError::from)?;
-    let expected = shift.opening_float_minor + cash_sales - cash_refunds;
+    let recomputed_expected = shift
+        .opening_float_minor
+        .checked_add(cash_sales)
+        .and_then(|value| value.checked_sub(cash_refunds))
+        .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
+    // Closed shifts keep the values recorded at close time. Recomputing them
+    // could silently change history if later returns reference this shift in a
+    // restored/edited database.
+    let expected = if !shift.is_open {
+        shift.expected_cash_minor.unwrap_or(recomputed_expected)
+    } else {
+        recomputed_expected
+    };
     let counted_cash_minor = shift.counted_cash_minor;
-    let variance = counted_cash_minor.map(|counted| counted - expected);
+    let variance = if !shift.is_open && shift.variance_minor.is_some() {
+        shift.variance_minor
+    } else {
+        counted_cash_minor
+            .map(|counted| {
+                counted
+                    .checked_sub(expected)
+                    .ok_or_else(|| AppError::new("error.numeric_overflow"))
+            })
+            .transpose()?
+    };
     Ok(ShiftSummary {
         shift,
         sales_count,

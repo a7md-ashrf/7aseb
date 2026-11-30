@@ -10,12 +10,11 @@ use crate::domain::returns::{
     calculate_refund, Return, ReturnDetail, ReturnEligibility, ReturnRequest, ReturnableLine,
 };
 use crate::domain::sale::{Sale, SaleDetail, SaleStatus};
-use crate::domain::settings::Settings;
 use crate::domain::user::Actor;
 use crate::platform::clock::{business_date, now_ms};
-use crate::services::password::PasswordHasher;
 
-pub fn lookup_by_receipt(db: &Db, receipt_no: &str) -> AppResult<SaleDetail> {
+pub fn lookup_by_receipt(actor: &Actor, db: &Db, receipt_no: &str) -> AppResult<SaleDetail> {
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     let sale = sales::find_by_receipt(&conn, receipt_no)?
         .ok_or_else(|| AppError::new("error.sale_not_found"))?;
@@ -52,7 +51,6 @@ pub fn eligibility(
     actor: &Actor,
     db: &Db,
     sale_id: i64,
-    _settings: &Settings,
     receiptless: bool,
 ) -> AppResult<ReturnEligibility> {
     crate::services::users::require_active_user(db, actor)?;
@@ -74,7 +72,6 @@ pub fn eligibility(
             sale_item_id: item.id,
             product_id: item.product_id,
             name: item.name_snapshot.clone(),
-            unit: item.unit_snapshot.clone(),
             sold_quantity: item.quantity,
             remaining_quantity: item.remaining_quantity(),
             final_amount_minor: item.final_amount_minor,
@@ -95,13 +92,7 @@ pub fn eligibility(
     })
 }
 
-pub fn create_return(
-    actor: &Actor,
-    db: &Db,
-    _hasher: &PasswordHasher,
-    _settings: &Settings,
-    request: &ReturnRequest,
-) -> AppResult<ReturnDetail> {
+pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResult<ReturnDetail> {
     let shift_id = actor.require_shift()?;
     let reason = request.reason.trim();
     if reason.is_empty() {
@@ -176,8 +167,6 @@ pub fn create_return(
                 sale_id: sale.id,
                 shift_id,
                 processed_by: actor.user_id,
-                approved_by: None,
-                approval_reason: None,
                 reason,
                 total_minor,
                 payment_method: sale.payment_method,

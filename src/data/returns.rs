@@ -5,8 +5,8 @@ use crate::domain::returns::{Return, ReturnDetail, ReturnItem};
 use crate::domain::sale::PaymentMethod;
 
 const RETURN_COLUMNS: &str = "r.id, r.return_no, r.sale_id, s.receipt_no, r.shift_id,
-    r.processed_by, u.display_name, r.approved_by, a.display_name, r.approval_reason,
-    r.reason, r.total_minor, r.payment_method, r.note, r.created_at";
+    r.processed_by, u.display_name, r.reason, r.total_minor, r.payment_method,
+    r.note, r.created_at";
 
 fn map_return(row: &rusqlite::Row<'_>) -> rusqlite::Result<Return> {
     Ok(Return {
@@ -17,14 +17,11 @@ fn map_return(row: &rusqlite::Row<'_>) -> rusqlite::Result<Return> {
         shift_id: row.get(4)?,
         processed_by: row.get(5)?,
         processed_by_name: row.get(6)?,
-        approved_by: row.get(7)?,
-        approved_by_name: row.get(8)?,
-        approval_reason: row.get(9)?,
-        reason: row.get(10)?,
-        total_minor: row.get(11)?,
-        payment_method: PaymentMethod::parse(&row.get::<_, String>(12)?),
-        note: row.get(13)?,
-        created_at: row.get(14)?,
+        reason: row.get(7)?,
+        total_minor: row.get(8)?,
+        payment_method: PaymentMethod::parse(&row.get::<_, String>(9)?),
+        note: row.get(10)?,
+        created_at: row.get(11)?,
     })
 }
 
@@ -32,8 +29,7 @@ fn base_select() -> String {
     format!(
         "SELECT {RETURN_COLUMNS} FROM returns r
          JOIN sales s ON s.id = r.sale_id
-         JOIN users u ON u.id = r.processed_by
-         LEFT JOIN users a ON a.id = r.approved_by"
+         JOIN users u ON u.id = r.processed_by"
     )
 }
 
@@ -42,8 +38,6 @@ pub struct ReturnInsert<'a> {
     pub sale_id: i64,
     pub shift_id: i64,
     pub processed_by: i64,
-    pub approved_by: Option<i64>,
-    pub approval_reason: Option<&'a str>,
     pub reason: &'a str,
     pub total_minor: i64,
     pub payment_method: PaymentMethod,
@@ -54,16 +48,14 @@ pub struct ReturnInsert<'a> {
 pub fn insert(conn: &Connection, r: &ReturnInsert<'_>) -> AppResult<i64> {
     conn.execute(
         "INSERT INTO returns(
-            return_no, sale_id, shift_id, processed_by, approved_by, approval_reason,
+            return_no, sale_id, shift_id, processed_by,
             reason, total_minor, payment_method, note, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             r.return_no,
             r.sale_id,
             r.shift_id,
             r.processed_by,
-            r.approved_by,
-            r.approval_reason,
             r.reason,
             r.total_minor,
             r.payment_method.as_str(),
@@ -182,8 +174,8 @@ pub fn list(conn: &Connection, filter: &ReturnFilter) -> AppResult<Vec<Return>> 
 
 pub fn range_total(conn: &Connection, from: i64, to: i64) -> AppResult<(i64, i64, i64)> {
     conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(total_minor), 0),
-                COALESCE(SUM(CASE WHEN payment_method='cash' THEN total_minor ELSE 0 END), 0)
+        "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0),
+                COALESCE(CAST(SUM(CASE WHEN payment_method='cash' THEN total_minor ELSE 0 END) AS INTEGER), 0)
          FROM returns WHERE created_at >= ?1 AND created_at < ?2",
         params![from, to],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),

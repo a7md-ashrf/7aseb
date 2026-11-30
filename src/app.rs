@@ -17,6 +17,8 @@ pub enum ToastKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Toast {
+    /// Monotonic id so a repeated identical toast gets its own dismiss timer.
+    pub id: u64,
     pub kind: ToastKind,
     pub key: String,
     pub detail: Option<String>,
@@ -33,6 +35,7 @@ pub struct AppState {
     pub locked: Signal<bool>,
     pub restart_required: Signal<bool>,
     pub toast: Signal<Option<Toast>>,
+    toast_seq: Signal<u64>,
     pub last_activity: Signal<i64>,
     pub cart: Signal<Cart>,
     pub held_sales: Signal<Vec<Cart>>,
@@ -51,6 +54,7 @@ impl AppState {
             locked: Signal::new(false),
             restart_required: Signal::new(false),
             toast: Signal::new(None),
+            toast_seq: Signal::new(0),
             last_activity: Signal::new(now_ms()),
             cart: Signal::new(Cart::default()),
             held_sales: Signal::new(Vec::new()),
@@ -71,6 +75,7 @@ impl AppState {
             locked: Signal::new(false),
             restart_required: Signal::new(false),
             toast: Signal::new(None),
+            toast_seq: Signal::new(0),
             last_activity: Signal::new(now_ms()),
             cart: Signal::new(Cart::default()),
             held_sales: Signal::new(Vec::new()),
@@ -120,28 +125,27 @@ impl AppState {
         self.held_sales.set(Vec::new());
     }
 
-    pub fn ok(&mut self, key: &str) {
+    fn push_toast(&mut self, kind: ToastKind, key: String, detail: Option<String>) {
+        let id = (self.toast_seq)() + 1;
+        self.toast_seq.set(id);
         self.toast.set(Some(Toast {
-            kind: ToastKind::Success,
-            key: key.to_string(),
-            detail: None,
+            id,
+            kind,
+            key,
+            detail,
         }));
+    }
+
+    pub fn ok(&mut self, key: &str) {
+        self.push_toast(ToastKind::Success, key.to_string(), None);
     }
 
     pub fn fail(&mut self, key: &str) {
-        self.toast.set(Some(Toast {
-            kind: ToastKind::Error,
-            key: key.to_string(),
-            detail: None,
-        }));
+        self.push_toast(ToastKind::Error, key.to_string(), None);
     }
 
     pub fn fail_error(&mut self, error: &AppError) {
-        self.toast.set(Some(Toast {
-            kind: ToastKind::Error,
-            key: error.key.clone(),
-            detail: error.detail.clone(),
-        }));
+        self.push_toast(ToastKind::Error, error.key.clone(), error.detail.clone());
     }
 
     pub fn reload_settings(&mut self) {

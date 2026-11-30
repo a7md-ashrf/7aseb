@@ -4,7 +4,7 @@ use crate::domain::errors::{AppError, AppResult};
 use crate::domain::user::{Actor, User};
 
 const USER_COLUMNS: &str = "id, username, display_name, is_active, must_change_password, \
-     created_at, last_login_at, locked_until";
+     created_at, last_login_at";
 
 fn map_user(row: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
     Ok(User {
@@ -15,7 +15,6 @@ fn map_user(row: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
         must_change_password: row.get::<_, i64>(4)? == 1,
         created_at: row.get(5)?,
         last_login_at: row.get(6)?,
-        locked_until: row.get(7)?,
     })
 }
 
@@ -110,13 +109,24 @@ pub fn update_password(
     must_change: bool,
     now: i64,
 ) -> AppResult<()> {
+    let username: Option<String> = conn
+        .query_row("SELECT username FROM users WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(AppError::from)?;
     conn.execute(
         "UPDATE users SET password_hash = ?1, must_change_password = ?2,
-         password_changed_at = ?3, updated_at = ?3, failed_login_count = 0, locked_until = NULL
+         password_changed_at = ?3, updated_at = ?3
          WHERE id = ?4",
         params![hash, if must_change { 1 } else { 0 }, now, id],
     )
     .map_err(AppError::from)?;
+    // `login_throttle` is the single source of truth for lockouts: a password
+    // change must clear every scope for that user.
+    if let Some(username) = username {
+        reset_all_throttles(conn, id, &username)?;
+    }
     Ok(())
 }
 
@@ -154,26 +164,25 @@ pub fn set_active(conn: &Connection, id: i64, active: bool, now: i64) -> AppResu
 
 pub fn record_login(conn: &Connection, id: i64, now: i64) -> AppResult<()> {
     conn.execute(
-        "UPDATE users SET last_login_at = ?1, failed_login_count = 0, locked_until = NULL,
-         updated_at = ?1 WHERE id = ?2",
+        "UPDATE users SET last_login_at = ?1, updated_at = ?1 WHERE id = ?2",
         params![now, id],
     )
     .map_err(AppError::from)?;
     Ok(())
 }
 
-pub fn record_failed_login(
-    conn: &Connection,
-    id: i64,
-    locked_until: Option<i64>,
-    now: i64,
-) -> AppResult<()> {
-    conn.execute(
-        "UPDATE users SET failed_login_count = failed_login_count + 1,
-         locked_until = ?1, updated_at = ?2 WHERE id = ?3",
-        params![locked_until, now, id],
-    )
-    .map_err(AppError::from)?;
+/// Clear every brute-force throttle scope belonging to a user (or username).
+/// Called after password/username changes and successful login.
+pub fn reset_all_throttles(conn: &Connection, user_id: i64, username: &str) -> AppResult<()> {
+    for scope in [
+        format!("login:{username}"),
+        format!("reauth:{user_id}"),
+        format!("unlock:{username}"),
+        format!("recovery:{username}"),
+        format!("override:{username}"),
+    ] {
+        reset_throttle(conn, &scope)?;
+    }
     Ok(())
 }
 

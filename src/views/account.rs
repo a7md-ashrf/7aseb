@@ -27,7 +27,6 @@ pub fn AccountPage() -> Element {
 
     let mut save = move |_| {
         error.set(None);
-        let services = services();
         let change = auth::CredentialChange {
             current_password: current_password.read().clone(),
             new_username: Some(new_username.read().clone()),
@@ -35,39 +34,55 @@ pub fn AccountPage() -> Element {
             new_password: Some(new_password.read().clone()).filter(|value| !value.is_empty()),
             confirm_password: Some(confirm_password.read().clone()),
         };
-        match auth::change_credentials(&services.db, services.hasher.as_ref(), user_id, change) {
-            Ok(updated) => {
-                state.session.with_mut(|session| {
-                    if let Some(session) = session {
-                        session.user = updated;
-                    }
-                });
-                current_password.set(String::new());
-                new_password.set(String::new());
-                confirm_password.set(String::new());
-                state.ok("account_updated");
+        spawn(async move {
+            // Argon2 verification must not block the UI thread.
+            let result = tokio::task::spawn_blocking(move || {
+                let services = services();
+                auth::change_credentials(&services.db, services.hasher.as_ref(), user_id, change)
+            })
+            .await;
+            match result {
+                Ok(Ok(updated)) => {
+                    state.session.with_mut(|session| {
+                        if let Some(session) = session {
+                            session.user = updated;
+                        }
+                    });
+                    current_password.set(String::new());
+                    new_password.set(String::new());
+                    confirm_password.set(String::new());
+                    state.ok("account_updated");
+                }
+                Ok(Err(failure)) => error.set(Some(tr(&failure.key).to_string())),
+                Err(_) => error.set(Some(tr("unexpected_error").to_string())),
             }
-            Err(failure) => error.set(Some(tr(&failure.key).to_string())),
-        }
+        });
     };
 
     let mut generate = move |_| {
         recovery_error.set(None);
-        let services = services();
         let password = recovery_password.read().clone();
-        match auth::generate_recovery_code(
-            &services.db,
-            services.hasher.as_ref(),
-            user_id,
-            &password,
-        ) {
-            Ok(code) => {
-                recovery_password.set(String::new());
-                recovery_code.set(Some(code));
-                state.ok("recovery_code_created");
+        spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let services = services();
+                auth::generate_recovery_code(
+                    &services.db,
+                    services.hasher.as_ref(),
+                    user_id,
+                    &password,
+                )
+            })
+            .await;
+            match result {
+                Ok(Ok(code)) => {
+                    recovery_password.set(String::new());
+                    recovery_code.set(Some(code));
+                    state.ok("recovery_code_created");
+                }
+                Ok(Err(failure)) => recovery_error.set(Some(tr(&failure.key).to_string())),
+                Err(_) => recovery_error.set(Some(tr("unexpected_error").to_string())),
             }
-            Err(failure) => recovery_error.set(Some(tr(&failure.key).to_string())),
-        }
+        });
     };
 
     rsx! {

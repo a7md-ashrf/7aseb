@@ -456,9 +456,9 @@ pub fn low_stock_count(conn: &Connection) -> AppResult<i64> {
 
 pub fn valuation(conn: &Connection) -> AppResult<(i64, i64, i64)> {
     conn.query_row(
-        "SELECT COALESCE(SUM(stock_qty * cost_minor), 0),
-                COALESCE(SUM(stock_qty * COALESCE(discount_price_minor, price_minor)), 0),
-                COALESCE(SUM(stock_qty), 0)
+        "SELECT COALESCE(CAST(SUM(stock_qty * cost_minor) AS INTEGER), 0),
+                COALESCE(CAST(SUM(stock_qty * COALESCE(discount_price_minor, price_minor)) AS INTEGER), 0),
+                COALESCE(CAST(SUM(stock_qty) AS INTEGER), 0)
          FROM products WHERE is_active = 1",
         [],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),

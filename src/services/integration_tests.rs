@@ -4,7 +4,7 @@ use crate::domain::returns::ReturnRequest;
 use crate::domain::sale::{Cart, CheckoutRequest, PaymentMethod, SaleStatus};
 use crate::domain::settings::Settings;
 use crate::domain::user::{Actor, User};
-use crate::services::auth::{self, LoginOutcome};
+use crate::services::auth::{self, CredentialChange, LoginOutcome};
 use crate::services::password::PasswordHasher;
 use crate::services::{catalog, checkout, inventory, reports, returns, users};
 
@@ -112,34 +112,29 @@ fn sale_and_partial_return_keep_ledger_consistent() {
         8
     );
 
-    let eligibility = returns::eligibility(
-        &fixture.actor,
-        &fixture.db,
-        sale.sale.id,
-        &fixture.settings,
-        false,
-    )
-    .expect("eligibility");
+    let eligibility = returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false)
+        .expect("eligibility");
     assert_eq!(eligibility.lines.len(), 1);
     assert_eq!(eligibility.lines[0].remaining_quantity, 2);
 
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        receipt_no: Some(sale.sale.receipt_no.clone()),
         items: vec![(eligibility.lines[0].sale_item_id, 1)],
         reason: "damaged".to_string(),
         note: None,
         receiptless: false,
     };
-    let first = returns::create_return(
-        &fixture.actor,
-        &fixture.db,
-        &fixture.hasher,
-        &fixture.settings,
-        &request,
-    )
-    .expect("partial return");
+    let first =
+        returns::create_return(&fixture.actor, &fixture.db, &request).expect("partial return");
     assert_eq!(first.ret.total_minor, 1_000);
+    {
+        let now = crate::platform::clock::now_ms();
+        let conn = fixture.db.lock().unwrap();
+        let (net, net_tax) =
+            crate::data::sales::net_totals(&conn, now - 60_000, now + 60_000).unwrap();
+        assert_eq!(net, 1_000);
+        assert_eq!(net_tax, 0);
+    }
     assert_eq!(
         catalog::find_product(&fixture.db, product.id)
             .unwrap()
@@ -147,7 +142,8 @@ fn sale_and_partial_return_keep_ledger_consistent() {
         9
     );
 
-    let refreshed = returns::lookup_by_receipt(&fixture.db, &sale.sale.receipt_no).unwrap();
+    let refreshed =
+        returns::lookup_by_receipt(&fixture.actor, &fixture.db, &sale.sale.receipt_no).unwrap();
     assert_eq!(refreshed.sale.status, SaleStatus::PartiallyRefunded);
     assert_eq!(refreshed.items[0].refunded_quantity, 1);
 
@@ -155,14 +151,7 @@ fn sale_and_partial_return_keep_ledger_consistent() {
         items: vec![(eligibility.lines[0].sale_item_id, 1)],
         ..request
     };
-    let full = returns::create_return(
-        &fixture.actor,
-        &fixture.db,
-        &fixture.hasher,
-        &fixture.settings,
-        &second,
-    )
-    .expect("full return");
+    let full = returns::create_return(&fixture.actor, &fixture.db, &second).expect("full return");
     assert_eq!(full.ret.total_minor, 1_000);
     assert_eq!(
         catalog::find_product(&fixture.db, product.id)
@@ -170,16 +159,11 @@ fn sale_and_partial_return_keep_ledger_consistent() {
             .stock_qty,
         10
     );
-    let refreshed = returns::lookup_by_receipt(&fixture.db, &sale.sale.receipt_no).unwrap();
+    let refreshed =
+        returns::lookup_by_receipt(&fixture.actor, &fixture.db, &sale.sale.receipt_no).unwrap();
     assert_eq!(refreshed.sale.status, SaleStatus::FullyRefunded);
 
-    let duplicate = returns::create_return(
-        &fixture.actor,
-        &fixture.db,
-        &fixture.hasher,
-        &fixture.settings,
-        &second,
-    );
+    let duplicate = returns::create_return(&fixture.actor, &fixture.db, &second);
     assert_eq!(
         duplicate.unwrap_err().key,
         "error.sale_fully_refunded".to_string()
@@ -274,36 +258,22 @@ fn late_and_receiptless_returns_succeed_for_any_active_user() {
     let sale = checkout_cash(&fixture, &product, 1, 1_000);
     std::thread::sleep(std::time::Duration::from_millis(10));
 
-    let eligibility = returns::eligibility(
-        &second_actor,
-        &fixture.db,
-        sale.sale.id,
-        &fixture.settings,
-        true,
-    )
-    .expect("eligibility");
+    let eligibility =
+        returns::eligibility(&second_actor, &fixture.db, sale.sale.id, true).expect("eligibility");
     assert!(eligibility.is_late);
     assert!(eligibility.is_receiptless);
 
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        receipt_no: None,
         items: vec![(eligibility.lines[0].sale_item_id, 1)],
         reason: "late receiptless return".to_string(),
         note: None,
         receiptless: true,
     };
 
-    let completed = returns::create_return(
-        &second_actor,
-        &fixture.db,
-        &fixture.hasher,
-        &fixture.settings,
-        &request,
-    )
-    .expect("late receiptless return");
+    let completed = returns::create_return(&second_actor, &fixture.db, &request)
+        .expect("late receiptless return");
     assert_eq!(completed.ret.processed_by, second_user.id);
-    assert_eq!(completed.ret.approved_by, None);
 }
 
 #[test]
@@ -376,43 +346,22 @@ fn profit_is_zero_after_full_refund_of_taxed_sale() {
         10_000
     );
 
-    let eligibility = returns::eligibility(
-        &fixture.actor,
-        &fixture.db,
-        sale.sale.id,
-        &fixture.settings,
-        false,
-    )
-    .unwrap();
+    let eligibility =
+        returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false).unwrap();
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        receipt_no: Some(sale.sale.receipt_no.clone()),
         items: vec![(eligibility.lines[0].sale_item_id, 1)],
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
     };
-    returns::create_return(
-        &fixture.actor,
-        &fixture.db,
-        &fixture.hasher,
-        &fixture.settings,
-        &request,
-    )
-    .unwrap();
+    returns::create_return(&fixture.actor, &fixture.db, &request).unwrap();
     // 50% refunded yields exactly 50% of the initial profit.
     assert_eq!(
         reports::profit(&fixture.actor, &fixture.db, 0, i64::MAX).unwrap(),
         5_000
     );
-    returns::create_return(
-        &fixture.actor,
-        &fixture.db,
-        &fixture.hasher,
-        &fixture.settings,
-        &request,
-    )
-    .unwrap();
+    returns::create_return(&fixture.actor, &fixture.db, &request).unwrap();
     assert_eq!(
         reports::profit(&fixture.actor, &fixture.db, 0, i64::MAX).unwrap(),
         0
@@ -426,30 +375,16 @@ fn profit_is_zero_after_full_refund_of_taxed_sale() {
     let product = create_product(&inclusive.db, &inclusive.actor, 10_000, 5);
     let sale = checkout_cash(&inclusive, &product, 1, 10_000);
     assert!(reports::profit(&inclusive.actor, &inclusive.db, 0, i64::MAX).unwrap() > 0);
-    let eligibility = returns::eligibility(
-        &inclusive.actor,
-        &inclusive.db,
-        sale.sale.id,
-        &inclusive.settings,
-        false,
-    )
-    .unwrap();
+    let eligibility =
+        returns::eligibility(&inclusive.actor, &inclusive.db, sale.sale.id, false).unwrap();
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        receipt_no: Some(sale.sale.receipt_no.clone()),
         items: vec![(eligibility.lines[0].sale_item_id, 1)],
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
     };
-    returns::create_return(
-        &inclusive.actor,
-        &inclusive.db,
-        &inclusive.hasher,
-        &inclusive.settings,
-        &request,
-    )
-    .unwrap();
+    returns::create_return(&inclusive.actor, &inclusive.db, &request).unwrap();
     assert_eq!(
         reports::profit(&inclusive.actor, &inclusive.db, 0, i64::MAX).unwrap(),
         0
@@ -484,30 +419,16 @@ fn append_only_triggers_protect_returns_auth_events_and_sales_tax() {
     let fixture = setup();
     let product = create_product(&fixture.db, &fixture.actor, 1_000, 5);
     let sale = checkout_cash(&fixture, &product, 1, 1_000);
-    let eligibility = returns::eligibility(
-        &fixture.actor,
-        &fixture.db,
-        sale.sale.id,
-        &fixture.settings,
-        false,
-    )
-    .unwrap();
+    let eligibility =
+        returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false).unwrap();
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        receipt_no: Some(sale.sale.receipt_no.clone()),
         items: vec![(eligibility.lines[0].sale_item_id, 1)],
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
     };
-    let ret = returns::create_return(
-        &fixture.actor,
-        &fixture.db,
-        &fixture.hasher,
-        &fixture.settings,
-        &request,
-    )
-    .unwrap();
+    let ret = returns::create_return(&fixture.actor, &fixture.db, &request).unwrap();
 
     let conn = fixture.db.lock().unwrap();
     assert!(conn
@@ -759,6 +680,20 @@ fn backup_restore_round_trip_restores_data_and_preserves_a_safety_copy() {
             )
             .unwrap();
         assert_eq!(stock, 10);
+        let restore_audits: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM audit_events WHERE action = 'backup_restored'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        // The audit row is written after the restart, not into the DB being
+        // replaced by the restore.
+        assert_eq!(restore_audits, 0);
+    }
+    crate::services::backup::flush_pending_restore_audit(&fixture.db, &paths).unwrap();
+    {
+        let conn = fixture.db.lock().unwrap();
         let restore_audits: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM audit_events WHERE action = 'backup_restored'",
@@ -1120,4 +1055,124 @@ fn browse_for_sale_filters_by_selected_category() {
 
     let all_items = catalog::browse_for_sale(&fixture.db, None, 48).unwrap();
     assert_eq!(all_items.len(), 3);
+}
+
+#[test]
+fn password_reuse_is_rejected_and_password_change_clears_all_throttles() {
+    let fixture = setup();
+    let failure = auth::change_credentials(
+        &fixture.db,
+        &fixture.hasher,
+        fixture.user.id,
+        CredentialChange {
+            current_password: FIRST_USER_PASSWORD.to_string(),
+            new_password: Some(FIRST_USER_PASSWORD.to_string()),
+            confirm_password: Some(FIRST_USER_PASSWORD.to_string()),
+            ..CredentialChange::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(failure.key, "error.password_same_as_old");
+
+    // A real change must also clear the login throttle that was previously
+    // scoped to the old username.
+    {
+        let conn = fixture.db.lock().unwrap();
+        for _ in 0..5 {
+            crate::data::users::record_throttle_failure(
+                &conn,
+                &format!("login:{}", fixture.user.username),
+                crate::platform::clock::now_ms(),
+                5,
+                60,
+            )
+            .unwrap();
+        }
+        assert!(crate::data::users::is_locked(
+            &conn,
+            &format!("login:{}", fixture.user.username),
+            crate::platform::clock::now_ms()
+        )
+        .unwrap());
+    }
+    auth::change_credentials(
+        &fixture.db,
+        &fixture.hasher,
+        fixture.user.id,
+        CredentialChange {
+            current_password: FIRST_USER_PASSWORD.to_string(),
+            new_password: Some("BrandNewPass123".to_string()),
+            confirm_password: Some("BrandNewPass123".to_string()),
+            ..CredentialChange::default()
+        },
+    )
+    .unwrap();
+    {
+        let conn = fixture.db.lock().unwrap();
+        assert!(!crate::data::users::is_locked(
+            &conn,
+            &format!("login:{}", fixture.user.username),
+            crate::platform::clock::now_ms()
+        )
+        .unwrap());
+        assert!(
+            crate::data::users::throttle(&conn, &format!("login:{}", fixture.user.username))
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn shift_history_respects_the_requested_date_range() {
+    let fixture = setup();
+    let first_id = {
+        let conn = fixture.db.lock().unwrap();
+        crate::data::shifts::current_open(&conn)
+            .unwrap()
+            .expect("first open shift")
+            .id
+    };
+    auth::close_current_shift(
+        &fixture.db,
+        &fixture.user,
+        first_id,
+        None,
+        None,
+        crate::domain::shift::END_REASON_LOGOUT,
+    )
+    .unwrap();
+    let second_id = match auth::login(
+        &fixture.db,
+        &fixture.hasher,
+        "ahmed",
+        FIRST_USER_PASSWORD,
+        0,
+    )
+    .unwrap()
+    {
+        LoginOutcome::LoggedIn(session) => session.shift.expect("second shift").id,
+        outcome => panic!("unexpected login outcome: {outcome:?}"),
+    };
+    {
+        let conn = fixture.db.lock().unwrap();
+        conn.execute(
+            "UPDATE shifts SET started_at = ?1 WHERE id = ?2",
+            rusqlite::params![1_000, first_id],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE shifts SET started_at = ?1 WHERE id = ?2",
+            rusqlite::params![2_000, second_id],
+        )
+        .unwrap();
+    }
+
+    let in_range =
+        reports::shift_summaries(&fixture.actor, &fixture.db, None, 1_500, 2_500, 50).unwrap();
+    assert_eq!(in_range.len(), 1);
+    assert_eq!(in_range[0].shift.id, second_id);
+
+    let all = reports::shift_summaries(&fixture.actor, &fixture.db, None, 0, 3_000, 50).unwrap();
+    assert_eq!(all.len(), 2);
 }

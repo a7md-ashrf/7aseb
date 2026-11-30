@@ -30,13 +30,15 @@ pub fn summaries(
     db: &Db,
     actor: &Actor,
     user_id: Option<i64>,
+    from: i64,
+    to: i64,
     limit: i64,
 ) -> AppResult<Vec<ShiftSummary>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     let list = match user_id {
-        Some(id) => shifts::list_for_user(&conn, id, limit)?,
-        None => shifts::list_all(&conn, limit)?,
+        Some(id) => shifts::list_for_user(&conn, id, from, to, limit)?,
+        None => shifts::list_all(&conn, from, to, limit)?,
     };
     list.into_iter()
         .map(|shift| shifts::summary(&conn, shift))

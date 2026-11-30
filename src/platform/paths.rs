@@ -85,7 +85,7 @@ impl Paths {
     }
 }
 
-fn create_private_dir(path: &Path) -> AppResult<()> {
+pub(crate) fn create_private_dir(path: &Path) -> AppResult<()> {
     std::fs::create_dir_all(path).map_err(|e| {
         err_detail(
             "error.create_data_dir",

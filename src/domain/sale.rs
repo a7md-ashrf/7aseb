@@ -24,7 +24,6 @@ pub struct CartLine {
     pub product_id: i64,
     pub name: String,
     pub sku: String,
-    pub unit: String,
     pub normal_price_minor: i64,
     pub unit_price_minor: i64,
     pub quantity: i64,
@@ -85,7 +84,6 @@ pub struct PricedLine {
     pub product_id: i64,
     pub name: String,
     pub sku: String,
-    pub unit: String,
     pub quantity: i64,
     pub unit_price_minor: i64,
     pub discount_minor: i64,
@@ -100,6 +98,8 @@ pub struct Quote {
     pub lines: Vec<PricedLine>,
     pub subtotal_minor: i64,
     pub discount_total_minor: i64,
+    /// Merchandise total before discounts, checked during pricing.
+    pub gross_subtotal_minor: i64,
     pub tax_total_minor: i64,
     pub total_minor: i64,
     /// True when any intermediate total could not be represented as `i64`.
@@ -110,8 +110,7 @@ pub struct Quote {
 impl Quote {
     /// Merchandise total before product discounts, for display only.
     pub fn gross_subtotal_minor(&self) -> i64 {
-        self.subtotal_minor
-            .saturating_add(self.discount_total_minor)
+        self.gross_subtotal_minor
     }
 }
 
@@ -166,7 +165,6 @@ pub fn quote(cart: &Cart, tax: TaxConfig) -> Quote {
             product_id: line.product_id,
             name: line.name.clone(),
             sku: line.sku.clone(),
-            unit: line.unit.clone(),
             quantity: line.quantity,
             unit_price_minor: line.unit_price_minor,
             discount_minor: discount,
@@ -177,10 +175,18 @@ pub fn quote(cart: &Cart, tax: TaxConfig) -> Quote {
         });
     }
 
+    // The displayed pre-discount subtotal is an intermediate total too: it
+    // must flag overflow rather than silently saturating to i64::MAX.
+    let gross_subtotal = subtotal.checked_add(discount_total).unwrap_or_else(|| {
+        has_overflow = true;
+        subtotal.saturating_add(discount_total)
+    });
+
     Quote {
         lines,
         subtotal_minor: subtotal,
         discount_total_minor: discount_total,
+        gross_subtotal_minor: gross_subtotal,
         tax_total_minor: tax_total,
         total_minor: total,
         has_overflow,
@@ -321,7 +327,6 @@ mod tests {
                 product_id: 1,
                 name: "Discounted".to_string(),
                 sku: "P000001".to_string(),
-                unit: "piece".to_string(),
                 normal_price_minor: 10_000,
                 unit_price_minor: 8_000,
                 quantity: 1,
@@ -355,7 +360,6 @@ mod tests {
                 product_id: 1,
                 name: "Huge".to_string(),
                 sku: "P000001".to_string(),
-                unit: "piece".to_string(),
                 normal_price_minor: i64::MAX,
                 unit_price_minor: i64::MAX,
                 quantity: 2,
@@ -365,5 +369,26 @@ mod tests {
             }],
         };
         assert!(quote(&cart, TaxConfig::default()).has_overflow);
+    }
+
+    #[test]
+    fn gross_subtotal_overflow_is_flagged_even_when_components_fit() {
+        let cart = Cart {
+            lines: vec![CartLine {
+                product_id: 1,
+                name: "Huge discount".to_string(),
+                sku: "P000001".to_string(),
+                normal_price_minor: 5_000_000_000_000_000_000,
+                unit_price_minor: 2_500_000_000_000_000_000,
+                quantity: 2,
+                cost_minor: 0,
+                stock_available: 2,
+                is_active: true,
+            }],
+        };
+        let priced = quote(&cart, TaxConfig::default());
+        assert_eq!(priced.subtotal_minor, 5_000_000_000_000_000_000);
+        assert_eq!(priced.discount_total_minor, 5_000_000_000_000_000_000);
+        assert!(priced.has_overflow);
     }
 }

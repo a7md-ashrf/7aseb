@@ -251,15 +251,16 @@ pub fn ToastHost() -> Element {
     let mut state = use_context::<AppState>();
 
     // Auto-dismiss: a timer starts whenever a new toast appears and restarts
-    // whenever the toast changes. A stale timer must not clear a newer toast,
-    // so it only clears if the same toast is still showing.
+    // whenever the toast changes. Identity is the monotonic id, not the
+    // content, so two identical consecutive toasts each get their full TTL.
     use_effect(move || {
         let Some(current) = state.toast.read().clone() else {
             return;
         };
+        let id = current.id;
         spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(TOAST_TTL_MS)).await;
-            let still_current = state.toast.read().clone().as_ref() == Some(&current);
+            let still_current = state.toast.read().as_ref().map(|toast| toast.id) == Some(id);
             if still_current {
                 state.toast.set(None);
             }

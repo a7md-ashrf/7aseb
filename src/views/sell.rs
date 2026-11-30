@@ -5,6 +5,8 @@ use crate::components::receipt::{ReceiptData, ReceiptModal};
 use crate::components::ui::{
     ConfirmDialog, EmptyState, FieldError, Icon, Modal, MoneyText, Spinner,
 };
+use crate::data::db::Db;
+use crate::domain::errors::AppResult;
 use crate::domain::product::Product;
 use crate::domain::sale::{quote, Cart, CartLine, CheckoutRequest, PaymentMethod, SaleDetail};
 use crate::i18n::Language;
@@ -17,6 +19,17 @@ fn focus_search() {
     let _ = document::eval(
         "setTimeout(() => { const el = document.getElementById('sell-search'); if (el) { el.focus(); el.select(); } }, 0);",
     );
+}
+
+/// The single source of truth for what the sell-page grid shows. Keyboard
+/// navigation and Enter must resolve through this same function, otherwise a
+/// stale async result can highlight one product while Enter adds another.
+fn resolve_sale_items(db: &Db, text: &str, category_id: Option<i64>) -> AppResult<Vec<Product>> {
+    if text.trim().is_empty() {
+        catalog::browse_for_sale(db, category_id, 48)
+    } else {
+        catalog::search_for_sale(db, text.trim())
+    }
 }
 
 fn add_to_cart(state: &mut AppState, product: &Product, quantity: i64) -> Result<(), String> {
@@ -94,11 +107,7 @@ pub fn SellPage() -> Element {
         let db = services().db.clone();
         let text_for_task = text.clone();
         let result = tokio::task::spawn_blocking(move || {
-            if text_for_task.trim().is_empty() {
-                crate::services::catalog::browse_for_sale(&db, selected_category, 48)
-            } else {
-                crate::services::catalog::search_for_sale(&db, &text_for_task)
-            }
+            resolve_sale_items(&db, &text_for_task, selected_category)
         })
         .await;
         match result {
@@ -117,22 +126,17 @@ pub fn SellPage() -> Element {
     let held_count = state.held_sales.read().len();
 
     let mut add_selected = move || {
-        let trimmed = query.read().trim().to_string();
         // Barcode scanners type and send Enter within milliseconds, faster
-        // than the async search resource settles. Resolve non-empty queries
-        // synchronously (exact barcode/SKU first) so Enter never adds a stale
-        // browse-grid item.
-        let items = if trimmed.is_empty() {
-            results().and_then(|result| result.ok()).unwrap_or_default()
-        } else {
-            match catalog::search_for_sale(&services().db, &trimmed) {
+        // than the async search resource settles. Resolve synchronously so
+        // Enter and the arrow keys always use the same, current item list.
+        let items =
+            match resolve_sale_items(&services().db, &query.read().clone(), *category.read()) {
                 Ok(items) => items,
                 Err(failure) => {
                     state.fail(&failure.key);
                     return;
                 }
-            }
-        };
+            };
         if items.is_empty() {
             state.fail("scan_unknown");
             return;
@@ -155,21 +159,24 @@ pub fn SellPage() -> Element {
             event.prevent_default();
             add_selected();
         }
-        Key::ArrowDown => {
+        Key::ArrowDown | Key::ArrowUp => {
             event.prevent_default();
-            let len = results()
-                .and_then(|result| result.ok())
-                .map(|items| items.len())
-                .unwrap_or(0);
-            if len > 0 {
-                let next = (*selected.read() + 1).min(len - 1);
-                selected.set(next);
+            let Ok(items) =
+                resolve_sale_items(&services().db, &query.read().clone(), *category.read())
+            else {
+                return;
+            };
+            if items.is_empty() {
+                selected.set(0);
+                return;
             }
-        }
-        Key::ArrowUp => {
-            event.prevent_default();
-            let current = *selected.read();
-            selected.set(current.saturating_sub(1));
+            let current = (*selected.read()).min(items.len() - 1);
+            let next = if event.key() == Key::ArrowDown {
+                current.saturating_add(1).min(items.len() - 1)
+            } else {
+                current.saturating_sub(1)
+            };
+            selected.set(next);
         }
         Key::Escape if !query.read().is_empty() => {
             query.set(String::new());
@@ -741,7 +748,10 @@ fn CartRow(line: CartLine, symbol: String, on_change: EventHandler<(i64, i64)>) 
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let product_id = line.product_id;
     let quantity = line.quantity;
-    let line_total = line.unit_price_minor * line.quantity;
+    let line_total = line
+        .unit_price_minor
+        .checked_mul(line.quantity)
+        .unwrap_or(i64::MAX);
     rsx! {
         div { class: "cart-line",
             div { class: "cart-line-info",
@@ -755,7 +765,7 @@ fn CartRow(line: CartLine, symbol: String, on_change: EventHandler<(i64, i64)>) 
                     class: "qty-btn",
                     r#type: "button",
                     aria_label: "decrease",
-                    onclick: move |_| on_change.call((product_id, quantity - 1)),
+                    onclick: move |_| on_change.call((product_id, quantity.saturating_sub(1))),
                     Icon { name: "minus", size: 14 }
                 }
                 span { class: "qty-value", dir: "ltr", "{quantity}" }
@@ -763,7 +773,7 @@ fn CartRow(line: CartLine, symbol: String, on_change: EventHandler<(i64, i64)>) 
                     class: "qty-btn",
                     r#type: "button",
                     aria_label: "increase",
-                    onclick: move |_| on_change.call((product_id, quantity + 1)),
+                    onclick: move |_| on_change.call((product_id, quantity.saturating_add(1))),
                     Icon { name: "plus", size: 14 }
                 }
             }

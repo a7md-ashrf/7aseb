@@ -88,7 +88,10 @@ fn DiagnosticCards(data: Diagnostics) -> Element {
     let state = use_context::<AppState>();
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
-    let health_ok = data.integrity == "ok" && data.fts_ok && data.ledger_mismatches.is_empty();
+    let health_ok = data.integrity == "ok"
+        && data.fts_ok
+        && data.ledger_mismatches.is_empty()
+        && data.invariant_violations.is_empty();
     rsx! {
         div { class: "diag-grid",
             div { class: "card diag-card",
@@ -134,6 +137,17 @@ fn DiagnosticCards(data: Diagnostics) -> Element {
                     }
                 }
             }
+            div { class: "card diag-card",
+                span { class: "muted small", "{tr(\"invariant_issues\")}" }
+                if data.invariant_violations.is_empty() {
+                    Badge { label: tr("ok").to_string(), tone: Some("success".to_string()) }
+                } else {
+                    Badge {
+                        label: format!("{} {}", data.invariant_violations.len(), tr("mismatch")),
+                        tone: Some("danger".to_string()),
+                    }
+                }
+            }
         }
 
         SectionCard {
@@ -143,6 +157,17 @@ fn DiagnosticCards(data: Diagnostics) -> Element {
                 div { class: "summary-row", span { "{tr(\"db_path\")}" } strong { class: "mono", dir: "ltr", "{data.db_path}" } }
                 div { class: "summary-row", span { "{tr(\"data_dir\")}" } strong { class: "mono", dir: "ltr", "{data.data_dir}" } }
                 div { class: "summary-row", span { "{tr(\"backup_dir\")}" } strong { class: "mono", dir: "ltr", "{data.backup_dir}" } }
+            }
+        }
+
+        if !data.invariant_violations.is_empty() {
+            SectionCard {
+                title: tr("invariant_issues").to_string(),
+                div { class: "callout danger",
+                    for issue in data.invariant_violations.iter() {
+                        div { dir: "ltr", "{issue}" }
+                    }
+                }
             }
         }
 

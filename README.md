@@ -60,4 +60,4 @@ The database, product images, logs, lock file, and default backups live there. C
 
 ## Architectural limits
 
-This is a single-device, local SQLite application with no server or cloud sync. SQLite file access is not a hard security boundary, data is not encrypted at rest, card refunds are completed manually on the card terminal, and in-memory carts/held sales are lost on a crash. Sales, returns, stock movements, and audit history are protected as append-only records by application transactions and SQLite triggers.
+This is a desktop-only, single-device, local SQLite application with no server or cloud sync. SQLite file access is not a hard security boundary, data is not encrypted at rest, card refunds are completed manually on the card terminal, and in-memory carts/held sales are lost on a crash. Sales, returns, stock movements, and audit history are protected as append-only records by application transactions and SQLite triggers.

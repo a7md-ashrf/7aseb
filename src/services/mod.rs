@@ -18,7 +18,7 @@ use crate::data::db::Db;
 use crate::data::stock::LedgerMismatch;
 use crate::domain::errors::{err_detail, AppError, AppResult};
 use crate::domain::settings::Settings;
-use crate::platform::clock::{detect_clock_anomaly, now_ms};
+use crate::platform::clock::{detect_clock_anomaly, detect_session_clock_jump, now_ms};
 use crate::platform::paths::{load_dotenv, Paths};
 use crate::platform::single_instance::InstanceLock;
 use crate::platform::{logging, logging::LogGuard};
@@ -100,16 +100,21 @@ impl Services {
 
         let db = Db::open(&paths.db_path, &paths.backup_dir)?;
         let _settings = settings::ensure_default_backup_dir(&db, &paths.backup_dir)?;
+        // Migrations have run in Db::open, so it is safe to write the audit
+        // row for a restore whose marker was left before the last exit.
+        backup::flush_pending_restore_audit(&db, &paths)?;
 
         let hasher = Arc::new(build_hasher(&db)?);
 
         let now = now_ms();
+        // Anchor the steady clock at startup so jumps are noticed from the
+        // first UI tick rather than after the first auto-lock poll.
+        let _ = detect_session_clock_jump(now);
         if db.meta_get("installed_at")?.is_none() {
             db.meta_set("installed_at", &now.to_string())?;
         }
         db.meta_set("app_version", APP_VERSION)?;
         db.meta_set("schema_version", &db.schema_version()?)?;
-        db.meta_set("business_day_mode", "local_midnight")?;
 
         let last_seen = db
             .meta_get("last_seen_at")?
@@ -251,6 +256,7 @@ impl Services {
             fts_ok,
             pepper_enabled: self.hasher.pepper_enabled(),
             ledger_mismatches: mismatches,
+            invariant_violations: crate::data::db::check_app_invariants(&conn)?,
             clock_anomaly: self.startup.clock_anomaly.clone(),
             has_users: crate::data::users::count_users(&conn)? > 0,
         })
@@ -268,6 +274,8 @@ pub struct Diagnostics {
     pub fts_ok: bool,
     pub pepper_enabled: bool,
     pub ledger_mismatches: Vec<LedgerMismatch>,
+    /// Cross-table invariant violations found on startup (see `data::db`).
+    pub invariant_violations: Vec<String>,
     pub clock_anomaly: Option<String>,
     pub has_users: bool,
 }
