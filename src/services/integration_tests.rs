@@ -1078,3 +1078,50 @@ fn restart_gate_replaces_all_routes_after_restore() {
     assert!(!html.contains("data-testid=\"protected-router-outlet\""));
     assert!(!html.contains(">restore_requires_restart<"));
 }
+
+#[test]
+fn browse_for_sale_filters_by_selected_category() {
+    let fixture = setup();
+    let energy = catalog::create_category(&fixture.actor, &fixture.db, "Energy drinks").unwrap();
+    let snacks = catalog::create_category(&fixture.actor, &fixture.db, "Snacks").unwrap();
+
+    let make = |name: &str, category_id: Option<i64>| NewProduct {
+        sku: None,
+        barcode: None,
+        name: name.to_string(),
+        description: String::new(),
+        category_id,
+        unit: "قطعة".to_string(),
+        price_minor: 1_000,
+        discount_price_minor: None,
+        cost_minor: 500,
+        initial_stock: 10,
+        reorder_level: 1,
+        is_active: true,
+    };
+
+    catalog::create_product(
+        &fixture.actor,
+        &fixture.db,
+        make("Red Bull", Some(energy.id)),
+    )
+    .unwrap();
+    catalog::create_product(&fixture.actor, &fixture.db, make("Kitkat", Some(snacks.id))).unwrap();
+    catalog::create_product(
+        &fixture.actor,
+        &fixture.db,
+        make("Doritos", Some(snacks.id)),
+    )
+    .unwrap();
+
+    let energy_items = catalog::browse_for_sale(&fixture.db, Some(energy.id), 48).unwrap();
+    assert_eq!(energy_items.len(), 1);
+    assert_eq!(energy_items[0].name, "Red Bull");
+
+    let snacks_items = catalog::browse_for_sale(&fixture.db, Some(snacks.id), 48).unwrap();
+    assert_eq!(snacks_items.len(), 2);
+    assert!(snacks_items.iter().all(|p| p.name != "Red Bull"));
+
+    let all_items = catalog::browse_for_sale(&fixture.db, None, 48).unwrap();
+    assert_eq!(all_items.len(), 3);
+}

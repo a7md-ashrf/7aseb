@@ -243,9 +243,29 @@ pub fn FieldError(#[props(default)] message: Option<String>) -> Element {
     }
 }
 
+/// How long a toast stays visible before auto-dismissing (milliseconds).
+pub const TOAST_TTL_MS: u64 = 4_000;
+
 #[component]
 pub fn ToastHost() -> Element {
     let mut state = use_context::<AppState>();
+
+    // Auto-dismiss: a timer starts whenever a new toast appears and restarts
+    // whenever the toast changes. A stale timer must not clear a newer toast,
+    // so it only clears if the same toast is still showing.
+    use_effect(move || {
+        let Some(current) = state.toast.read().clone() else {
+            return;
+        };
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(TOAST_TTL_MS)).await;
+            let still_current = state.toast.read().clone().as_ref() == Some(&current);
+            if still_current {
+                state.toast.set(None);
+            }
+        });
+    });
+
     let toast = state.toast.read().clone();
     let lang = state.lang();
     let Some(toast) = toast else {

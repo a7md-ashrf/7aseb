@@ -82,7 +82,7 @@ pub fn list(conn: &Connection, filter: &ProductFilter) -> AppResult<Vec<Product>
         conditions.push("p.is_active = 1".to_string());
     }
     if let Some(category_id) = filter.category_id {
-        conditions.push(format!("p.category_id = {}", args.len() + 1));
+        conditions.push(format!("p.category_id = ?{}", args.len() + 1));
         args.push(category_id.into());
     }
     let normalized = normalize_search(&filter.query);
