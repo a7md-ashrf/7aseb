@@ -144,7 +144,7 @@ pub fn SalesPage() -> Element {
                         }
                     }
                     label { class: "field",
-                        span { "{tr(\"filter_cashier\")}" }
+                        span { "{tr(\"user\")}" }
                         select {
                             value: input.read().cashier_id.map(|id| id.to_string()).unwrap_or_default(),
                             onchange: move |event| {
@@ -234,7 +234,7 @@ pub fn SalesPage() -> Element {
                                             tr {
                                                 th { "{tr(\"receipt_no\")}" }
                                                 th { "{tr(\"date_time\")}" }
-                                                th { "{tr(\"cashier\")}" }
+                                                th { "{tr(\"user\")}" }
                                                 th { "{tr(\"payment_method\")}" }
                                                 th { "{tr(\"total\")}" }
                                                 th { "{tr(\"status\")}" }
@@ -297,7 +297,7 @@ pub fn SaleDetailPage(sale_id: i64) -> Element {
         let db = services().db.clone();
         let actor = state.actor();
         tokio::task::spawn_blocking(move || match actor {
-            Some(actor) => returns::admin_find_sale(&actor, &db, sale_id),
+            Some(actor) => returns::find_sale(&actor, &db, sale_id),
             None => Err(crate::domain::errors::AppError::new("login_required")),
         })
         .await
@@ -361,9 +361,9 @@ fn SaleDetailView(detail: SaleDetail, symbol: String) -> Element {
                 },
                 div { class: "sale-facts",
                     div { span { "{tr(\"date_time\")}" } strong { dir: "ltr", "{format_datetime(sale.created_at)}" } }
-                    div { span { "{tr(\"cashier\")}" } strong { "{sale.cashier_name}" } }
+                    div { span { "{tr(\"user\")}" } strong { "{sale.cashier_name}" } }
                     div { span { "{tr(\"payment_method\")}" } strong { if sale.payment_method == PaymentMethod::Cash { "{tr(\"cash\")}" } else { "{tr(\"card\")}" } } }
-                    div { span { "{tr(\"subtotal\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(sale.subtotal_minor)}" } }
+                    div { span { "{tr(\"subtotal\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(sale.gross_subtotal_minor())}" } }
                     div { span { "{tr(\"discount\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(sale.discount_total_minor)}" } }
                     div { span { "{tr(\"tax\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(sale.tax_total_minor)}" } }
                     div { span { "{tr(\"total\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(sale.total_minor)} {symbol}" } }

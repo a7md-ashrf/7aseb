@@ -1,22 +1,21 @@
 use crate::data::{audit, db::Db, shifts, users};
 use crate::domain::errors::{AppError, AppResult};
-use crate::domain::shift::{Shift, END_REASON_FORCED_ADMIN, END_REASON_PASSWORD_RESET};
+use crate::domain::shift::{Shift, END_REASON_FORCED, END_REASON_PASSWORD_RESET};
 use crate::domain::user::{
-    validate_display_name, validate_password, validate_username, Role, Session, User,
+    validate_display_name, validate_password, validate_username, Session, User,
 };
 use crate::platform::clock::now_ms;
-use crate::services::approvals;
 use crate::services::password::{normalize_recovery_code, recovery_code, PasswordHasher};
 use crate::services::users::replace_user_password;
 use rusqlite::Connection;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SetupResult {
-    pub admin: User,
+    pub user: User,
     pub recovery_code: Option<String>,
 }
 
-pub fn setup_admin(
+pub fn setup_first_user(
     db: &Db,
     hasher: &PasswordHasher,
     username: &str,
@@ -53,7 +52,6 @@ pub fn setup_admin(
                 username: &username,
                 display_name: &display_name,
                 password_hash: &hash,
-                role: Role::Admin,
                 must_change_password: false,
                 created_by: None,
             },
@@ -86,13 +84,13 @@ pub fn setup_admin(
         Ok(id)
     })?;
 
-    let admin = {
+    let user = {
         let conn = db.lock()?;
         users::find_by_id(&conn, user_id)?
     }
     .ok_or_else(|| AppError::new("error.user_missing"))?;
     Ok(SetupResult {
-        admin,
+        user,
         recovery_code: raw_code,
     })
 }
@@ -195,6 +193,14 @@ pub fn login(
     drop(conn);
 
     let session = db.txn(|tx| {
+        let refreshed =
+            users::find_by_id(tx, user.id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
+        if !refreshed.is_active {
+            return Err(AppError::new("auth.inactive"));
+        }
+        if refreshed.must_change_password {
+            return Err(AppError::new("must_change_password"));
+        }
         if shifts::current_open(tx)?.is_some() {
             return Err(AppError::new("auth.active_shift"));
         }
@@ -209,8 +215,6 @@ pub fn login(
             now,
         )?;
         let shift = shifts::find(tx, shift_id)?;
-        let refreshed =
-            users::find_by_id(tx, user.id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
         Ok(Session {
             user: refreshed,
             shift,
@@ -229,6 +233,11 @@ pub fn require_current_password(
     let now = now_ms();
     let scope = format!("reauth:{user_id}");
     let conn = db.lock()?;
+    let current =
+        users::find_by_id(&conn, user_id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
+    if !current.is_active {
+        return Err(AppError::new("auth.inactive"));
+    }
     if users::is_locked(&conn, &scope, now)? {
         return Err(AppError::new("auth.locked"));
     }
@@ -270,6 +279,9 @@ pub fn complete_forced_change(
     db.txn(|tx| {
         let user =
             users::find_by_id(tx, user_id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
+        if !user.is_active {
+            return Err(AppError::new("auth.inactive"));
+        }
         if !user.must_change_password {
             return Err(AppError::new("error.password_change_not_required"));
         }
@@ -412,7 +424,7 @@ pub fn change_credentials(
     })
 }
 
-/// Generate or rotate the one-time recovery code for an admin.
+/// Generate or rotate the one-time recovery code for a user.
 pub fn generate_recovery_code(
     db: &Db,
     hasher: &PasswordHasher,
@@ -424,9 +436,6 @@ pub fn generate_recovery_code(
         let conn = db.lock()?;
         users::find_by_id(&conn, user_id)?.ok_or_else(|| AppError::new("error.user_missing"))?
     };
-    if user.role != Role::Admin {
-        return Err(AppError::new("auth.admin_required"));
-    }
     let code = recovery_code();
     let hash = hasher.hash(&normalize_recovery_code(&code))?;
     let now = now_ms();
@@ -481,7 +490,7 @@ pub fn reset_with_recovery(
             let _ = users::record_throttle_failure(&conn, &scope, now, 5, 60)?;
             return Err(AppError::new("auth.invalid_recovery"));
         };
-        if user.role != Role::Admin || !user.is_active {
+        if !user.is_active {
             let _ = users::record_throttle_failure(&conn, &scope, now, 5, 60)?;
             return Err(AppError::new("auth.invalid_recovery"));
         }
@@ -508,25 +517,24 @@ pub fn reset_with_recovery(
 
     let new_hash = hasher.hash(new_password)?;
     db.txn(|tx| {
+        let current =
+            users::find_by_id(tx, user.id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
+        if !current.is_active {
+            return Err(AppError::new("auth.invalid_recovery"));
+        }
         if !users::consume_recovery_code(tx, code_id, now)? {
             return Err(AppError::new("auth.invalid_recovery"));
         }
         users::update_password(tx, user.id, &new_hash, false, now)?;
         users::reset_throttle(tx, &scope)?;
-        if let Some(open) = shifts::current_open(tx)? {
-            let expected = shifts::compute_expected_cash(tx, open.id)?;
-            shifts::close(
-                tx,
-                open.id,
-                None,
-                expected,
-                None,
-                Some("أُغلقت الوردية بعد استعادة كلمة المرور"),
-                END_REASON_PASSWORD_RESET,
-                Some(user.id),
-                now,
-            )?;
-        }
+        close_user_shift(
+            tx,
+            user.id,
+            user.id,
+            END_REASON_PASSWORD_RESET,
+            "أُغلقت الوردية بعد استعادة كلمة المرور",
+            now,
+        )?;
         audit::auth_event(
             tx,
             Some(user.id),
@@ -549,28 +557,56 @@ pub fn reset_with_recovery(
     })
 }
 
-/// Force-end the open shift after re-authenticating an admin.
+/// Force-end the open shift after authenticating an active user.
 pub fn force_end_active_shift(
     db: &Db,
     hasher: &PasswordHasher,
-    admin_username: &str,
-    admin_password: &str,
+    username: &str,
+    password: &str,
 ) -> AppResult<Shift> {
     let now = now_ms();
-    let settings = crate::services::settings::load(db)?;
-    approvals::require_manager_override_enabled(settings.manager_override_enabled)?;
+    let normalized = username.trim().to_ascii_lowercase();
+    let scope = format!("override:{normalized}");
     let approval = {
         let conn = db.lock()?;
-        approvals::verify_manager(
-            &conn,
-            hasher,
-            admin_username,
-            admin_password,
-            "force_end_shift",
-            now,
-        )?
+        if users::is_locked(&conn, &scope, now)? {
+            return Err(AppError::new("auth.locked"));
+        }
+        let user = users::find_by_username(&conn, &normalized)?;
+        let valid = match user.as_ref() {
+            Some(user) if user.is_active => match users::password_hash(&conn, user.id)? {
+                Some(hash) => hasher.verify(password, &hash),
+                None => false,
+            },
+            _ => false,
+        };
+        if !valid {
+            let locked_until = users::record_throttle_failure(&conn, &scope, now, 5, 60)?;
+            let _ = audit::auth_event(
+                &conn,
+                user.as_ref().map(|u| u.id),
+                Some(&normalized),
+                "approval_failed",
+                Some(
+                    serde_json::json!({"reason": "force_end_shift", "locked": locked_until.is_some()}),
+                ),
+                now,
+            );
+            return Err(AppError::new("auth.invalid_credentials"));
+        }
+        let user = user.expect("valid user");
+        users::reset_throttle(&conn, &scope)?;
+        user
     };
+    if approval.must_change_password {
+        return Err(AppError::new("must_change_password"));
+    }
     db.txn(|tx| {
+        let current_approval =
+            users::verify_actor(tx, &crate::domain::user::Actor::new(approval.id, None))?;
+        if current_approval.must_change_password {
+            return Err(AppError::new("must_change_password"));
+        }
         let open =
             shifts::current_open(tx)?.ok_or_else(|| AppError::new("error.no_active_shift"))?;
         let expected = shifts::compute_expected_cash(tx, open.id)?;
@@ -580,8 +616,8 @@ pub fn force_end_active_shift(
             None,
             expected,
             None,
-            Some("أُنهيت الوردية بواسطة مدير"),
-            END_REASON_FORCED_ADMIN,
+            Some("أُنهيت الوردية لبدء وردية جديدة"),
+            END_REASON_FORCED,
             Some(approval.id),
             now,
         )?;
@@ -607,8 +643,16 @@ pub fn lock(db: &Db, user_id: i64) -> AppResult<()> {
 
 pub fn unlock(db: &Db, hasher: &PasswordHasher, user: &User, password: &str) -> AppResult<()> {
     let now = now_ms();
-    let scope = format!("unlock:{}", user.username);
     let conn = db.lock()?;
+    let current =
+        users::find_by_id(&conn, user.id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
+    if !current.is_active {
+        return Err(AppError::new("auth.inactive"));
+    }
+    if current.must_change_password {
+        return Err(AppError::new("must_change_password"));
+    }
+    let scope = format!("unlock:{}", current.username);
     if users::is_locked(&conn, &scope, now)? {
         return Err(AppError::new("auth.locked"));
     }
@@ -621,7 +665,7 @@ pub fn unlock(db: &Db, hasher: &PasswordHasher, user: &User, password: &str) -> 
         audit::auth_event(
             &conn,
             Some(user.id),
-            Some(&user.username),
+            Some(&current.username),
             "unlock_failed",
             Some(serde_json::json!({"locked": locked_until.is_some()})),
             now,
@@ -632,7 +676,7 @@ pub fn unlock(db: &Db, hasher: &PasswordHasher, user: &User, password: &str) -> 
     audit::auth_event(
         &conn,
         Some(user.id),
-        Some(&user.username),
+        Some(&current.username),
         "unlock",
         None,
         now,
@@ -653,7 +697,7 @@ pub fn close_current_shift(
     db.txn(|tx| {
         let open =
             shifts::current_open(tx)?.ok_or_else(|| AppError::new("error.no_active_shift"))?;
-        if open.id != shift_id {
+        if open.id != shift_id || open.user_id != user.id {
             return Err(AppError::new("error.shift_mismatch"));
         }
         let expected = shifts::compute_expected_cash(tx, open.id)?;

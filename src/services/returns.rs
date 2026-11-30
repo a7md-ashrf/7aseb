@@ -13,7 +13,6 @@ use crate::domain::sale::{Sale, SaleDetail, SaleStatus};
 use crate::domain::settings::Settings;
 use crate::domain::user::Actor;
 use crate::platform::clock::{business_date, now_ms};
-use crate::services::approvals;
 use crate::services::password::PasswordHasher;
 
 pub fn lookup_by_receipt(db: &Db, receipt_no: &str) -> AppResult<SaleDetail> {
@@ -24,8 +23,8 @@ pub fn lookup_by_receipt(db: &Db, receipt_no: &str) -> AppResult<SaleDetail> {
     Ok(SaleDetail { sale, items })
 }
 
-pub fn admin_search_sales(actor: &Actor, db: &Db, query: &str) -> AppResult<Vec<Sale>> {
-    actor.require_admin()?;
+pub fn search_sales(actor: &Actor, db: &Db, query: &str) -> AppResult<Vec<Sale>> {
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     let filter = SaleFilter {
         from: None,
@@ -40,8 +39,8 @@ pub fn admin_search_sales(actor: &Actor, db: &Db, query: &str) -> AppResult<Vec<
     sales::list(&conn, &filter)
 }
 
-pub fn admin_find_sale(actor: &Actor, db: &Db, sale_id: i64) -> AppResult<SaleDetail> {
-    actor.require_admin()?;
+pub fn find_sale(actor: &Actor, db: &Db, sale_id: i64) -> AppResult<SaleDetail> {
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     let sale =
         sales::find_by_id(&conn, sale_id)?.ok_or_else(|| AppError::new("error.sale_not_found"))?;
@@ -53,18 +52,11 @@ pub fn eligibility(
     actor: &Actor,
     db: &Db,
     sale_id: i64,
-    settings: &Settings,
+    _settings: &Settings,
     receiptless: bool,
 ) -> AppResult<ReturnEligibility> {
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    if !actor.role.is_admin() {
-        if !settings.allow_cashier_returns {
-            return Err(AppError::new("error.cashier_returns_disabled"));
-        }
-        if receiptless {
-            return Err(AppError::new("error.receipt_required"));
-        }
-    }
     let sale =
         sales::find_by_id(&conn, sale_id)?.ok_or_else(|| AppError::new("error.sale_not_found"))?;
     if !sale.status.can_return() {
@@ -73,7 +65,6 @@ pub fn eligibility(
     let items = sales::items(&conn, sale_id)?;
     let now = now_ms();
     let is_late = sale.return_deadline_at.map(|d| now > d).unwrap_or(false);
-    let requires_approval = !actor.role.is_admin() && is_late;
     let mut lines = Vec::new();
     for item in items {
         if item.remaining_quantity() <= 0 {
@@ -94,19 +85,12 @@ pub fn eligibility(
     if lines.is_empty() {
         return Err(AppError::new("error.sale_fully_refunded"));
     }
-    let approval_reason = if is_late {
-        Some("late".to_string())
-    } else {
-        None
-    };
     Ok(ReturnEligibility {
         sale_id,
         receipt_no: sale.receipt_no,
         deadline_at: sale.return_deadline_at,
         is_late,
         is_receiptless: receiptless,
-        requires_approval,
-        approval_reason,
         lines,
     })
 }
@@ -114,8 +98,8 @@ pub fn eligibility(
 pub fn create_return(
     actor: &Actor,
     db: &Db,
-    hasher: &PasswordHasher,
-    settings: &Settings,
+    _hasher: &PasswordHasher,
+    _settings: &Settings,
     request: &ReturnRequest,
 ) -> AppResult<ReturnDetail> {
     let shift_id = actor.require_shift()?;
@@ -126,27 +110,21 @@ pub fn create_return(
     if request.items.is_empty() {
         return Err(AppError::new("error.return_no_items"));
     }
-    if request.receiptless && !actor.role.is_admin() {
-        return Err(AppError::new("error.receipt_required"));
-    }
-    if !actor.role.is_admin() && !settings.allow_cashier_returns {
-        return Err(AppError::new("error.cashier_returns_disabled"));
-    }
 
     let now = now_ms();
     let business = business_date(now);
 
     db.txn(|tx| {
+        crate::data::users::verify_actor(tx, actor)?;
+        let open =
+            shifts::current_open(tx)?.ok_or_else(|| AppError::new("error.no_active_shift"))?;
+        if open.id != shift_id || open.user_id != actor.user_id {
+            return Err(AppError::new("error.shift_mismatch"));
+        }
         crate::data::db::touch_last_seen(tx, now)?;
         shifts::touch(tx, shift_id, now)?;
         let sale = sales::find_by_id(tx, request.sale_id)?
             .ok_or_else(|| AppError::new("error.sale_not_found"))?;
-        if !actor.role.is_admin() && settings.require_receipt_for_cashier_return {
-            let provided = request.receipt_no.as_deref().map(str::trim);
-            if provided != Some(sale.receipt_no.as_str()) {
-                return Err(AppError::new("error.receipt_required"));
-            }
-        }
         if !sale.status.can_return() {
             return Err(AppError::new("error.sale_fully_refunded"));
         }
@@ -179,58 +157,15 @@ pub fn create_return(
             if refund <= 0 {
                 return Err(AppError::new("error.refund_zero"));
             }
-            total_minor += refund;
+            total_minor = total_minor
+                .checked_add(refund)
+                .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
             selections.push((item, *quantity, refund));
         }
 
         if total_minor <= 0 {
             return Err(AppError::new("error.refund_zero"));
         }
-
-        let over_threshold = settings.refund_admin_threshold_minor > 0
-            && total_minor > settings.refund_admin_threshold_minor;
-
-        let mut approval_reasons = Vec::new();
-        if is_late {
-            approval_reasons.push("late");
-        }
-        if over_threshold {
-            approval_reasons.push("threshold");
-        }
-        if request.receiptless {
-            approval_reasons.push("receiptless");
-        }
-        let needs_approval = is_late || over_threshold || request.receiptless;
-
-        let approved_by: Option<i64> = if needs_approval {
-            if actor.role.is_admin() {
-                Some(actor.user_id)
-            } else {
-                if !settings.manager_override_enabled {
-                    return Err(AppError::new("error.approval_disabled"));
-                }
-                let Some(credentials) = &request.approval else {
-                    return Err(AppError::new("return.approval_required"));
-                };
-                let approval = approvals::verify_manager(
-                    tx,
-                    hasher,
-                    &credentials.username,
-                    &credentials.password,
-                    "return",
-                    now,
-                )?;
-                Some(approval.id)
-            }
-        } else {
-            None
-        };
-
-        let approval_reason = if approval_reasons.is_empty() {
-            None
-        } else {
-            Some(approval_reasons.join(","))
-        };
 
         let return_no = receipts::next_number(tx, &business, receipts::CounterType::Return, "RET")?;
 
@@ -241,8 +176,8 @@ pub fn create_return(
                 sale_id: sale.id,
                 shift_id,
                 processed_by: actor.user_id,
-                approved_by,
-                approval_reason: approval_reason.as_deref(),
+                approved_by: None,
+                approval_reason: None,
                 reason,
                 total_minor,
                 payment_method: sale.payment_method,
@@ -294,9 +229,7 @@ pub fn create_return(
                 "total_minor": total_minor,
                 "items": selections.len(),
                 "late": is_late,
-                "over_threshold": over_threshold,
                 "receiptless": request.receiptless,
-                "approved_by": approved_by,
                 "reason": reason
             })),
             Some(shift_id),
@@ -308,20 +241,13 @@ pub fn create_return(
 }
 
 pub fn list(actor: &Actor, db: &Db, filter: &ReturnFilter) -> AppResult<Vec<Return>> {
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    let mut filter = filter.clone();
-    if !actor.role.is_admin() {
-        filter.cashier_id = Some(actor.user_id);
-    }
-    returns_repo::list(&conn, &filter)
+    returns_repo::list(&conn, filter)
 }
 
 pub fn detail(actor: &Actor, db: &Db, return_id: i64) -> AppResult<ReturnDetail> {
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    let ret = returns_repo::find_by_id(&conn, return_id)?
-        .ok_or_else(|| AppError::new("error.return_missing"))?;
-    if !actor.role.is_admin() && ret.processed_by != actor.user_id {
-        return Err(AppError::new("error.forbidden"));
-    }
     returns_repo::detail(&conn, return_id)?.ok_or_else(|| AppError::new("error.return_missing"))
 }

@@ -1,4 +1,3 @@
-pub mod approvals;
 pub mod auth;
 pub mod backup;
 pub mod catalog;

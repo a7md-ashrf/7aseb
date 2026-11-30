@@ -56,7 +56,7 @@ pub fn SetupForm() -> Element {
     let mut submit = move |_| {
         error.set(None);
         let services = services();
-        let result = auth::setup_admin(
+        let result = auth::setup_first_user(
             &services.db,
             services.hasher.as_ref(),
             &username.read(),
@@ -113,7 +113,7 @@ pub fn SetupForm() -> Element {
                         value: "{username}",
                         autocomplete: "username",
                         autocapitalize: "none",
-                        placeholder: "admin",
+                        placeholder: "ahmed",
                         oninput: move |event| username.set(event.value()),
                     }
                     small { class: "field-hint", "{tr(\"error.username_chars\")}" }
@@ -157,15 +157,6 @@ pub fn SetupForm() -> Element {
                 }
                 FieldError { message: error.read().clone() }
                 button { class: "btn btn-primary btn-block btn-lg", r#type: "submit", "{tr(\"setup\")}" }
-            }
-            p { class: "auth-switch muted small",
-                "{tr(\"login\")}؟ "
-                button {
-                    class: "link-btn",
-                    r#type: "button",
-                    onclick: move |_| { navigator.push(Route::Login {}); },
-                    "{tr(\"login_button\")}"
-                }
             }
         }
     }
@@ -220,18 +211,13 @@ fn apply_login_result(
 ) {
     match result {
         Ok(auth::LoginOutcome::LoggedIn(session)) => {
-            let is_admin = session.user.role.is_admin();
+            state.clear_session();
             state.session.set(Some(session));
-            state.locked.set(false);
             state.touch();
-            state.cart.set(crate::domain::sale::Cart::default());
-            if is_admin {
-                navigator.push(Route::Dashboard {});
-            } else {
-                navigator.push(Route::Sell {});
-            }
+            navigator.push(Route::Dashboard {});
         }
         Ok(auth::LoginOutcome::MustChangePassword(user)) => {
+            state.clear_session();
             state.pending_user.set(Some(user));
             navigator.push(Route::ChangePassword {});
         }
@@ -257,8 +243,6 @@ pub fn LoginForm() -> Element {
     let mut show_password = use_signal(|| false);
     let mut error = use_signal(|| Option::<String>::None);
     let mut active_shift = use_signal(|| Option::<Shift>::None);
-    let mut approval_user = use_signal(String::new);
-    let mut approval_password = use_signal(String::new);
     let mut approval_error = use_signal(|| Option::<String>::None);
 
     let mut do_login = move || {
@@ -290,13 +274,12 @@ pub fn LoginForm() -> Element {
         let result = auth::force_end_active_shift(
             &services.db,
             services.hasher.as_ref(),
-            &approval_user.read(),
-            &approval_password.read(),
+            &username.read(),
+            &password.read(),
         );
         match result {
             Ok(_) => {
                 active_shift.set(None);
-                approval_password.set(String::new());
                 let float_minor = if cash_drawer {
                     let Some(float) = parse_amount(&opening_float.read()) else {
                         error.set(Some(tr("error.invalid_amount").to_string()));
@@ -343,7 +326,7 @@ pub fn LoginForm() -> Element {
                         autocomplete: "username",
                         autocapitalize: "none",
                         autofocus: true,
-                        placeholder: "admin",
+                        placeholder: "ahmed",
                         oninput: move |event| username.set(event.value()),
                     }
                 }
@@ -411,29 +394,10 @@ pub fn LoginForm() -> Element {
                 div { class: "stack",
                     p { class: "muted", "{tr(\"auth.active_shift_desc\")}" }
                     div { class: "info-grid",
-                        div { span { class: "muted small", "{tr(\"cashier\")}" } strong { "{shift.user_name}" } }
+                        div { span { class: "muted small", "{tr(\"user\")}" } strong { "{shift.user_name}" } }
                         div { span { class: "muted small", "{tr(\"opened_at\")}" } strong { dir: "ltr", "{crate::platform::clock::format_datetime(shift.started_at)}" } }
                     }
-                    h3 { "{tr(\"force_end_shift\")}" }
                     p { class: "muted small", "{tr(\"force_end_shift_desc\")}" }
-                    label { class: "field",
-                        span { "{tr(\"admin_username\")}" }
-                        input {
-                            r#type: "text",
-                            dir: "ltr",
-                            value: "{approval_user}",
-                            oninput: move |event| approval_user.set(event.value()),
-                        }
-                    }
-                    label { class: "field",
-                        span { "{tr(\"admin_password\")}" }
-                        input {
-                            r#type: "password",
-                            dir: "ltr",
-                            value: "{approval_password}",
-                            oninput: move |event| approval_password.set(event.value()),
-                        }
-                    }
                     FieldError { message: approval_error.read().clone() }
                 }
             }

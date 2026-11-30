@@ -116,13 +116,18 @@ pub fn format_minor(minor: i64) -> String {
     )
 }
 
-/// Integer half-up division for non-negative values.
-pub fn div_round_half_up(numerator: i64, denominator: i64) -> i64 {
+fn div_round_half_up_i128(numerator: i128, denominator: i128) -> i128 {
     if denominator <= 0 {
         return 0;
     }
     let n = numerator.max(0);
     (n + denominator / 2) / denominator
+}
+
+/// Integer half-up division for non-negative values.
+#[cfg(test)]
+fn div_round_half_up(numerator: i64, denominator: i64) -> i64 {
+    div_round_half_up_i128(numerator as i128, denominator as i128) as i64
 }
 
 /// Tax portion for a line base amount.
@@ -133,14 +138,13 @@ pub fn tax_for_line(base_minor: i64, rate_bps: i64, inclusive: bool, enabled: bo
     if !enabled || rate_bps <= 0 || base_minor <= 0 {
         return 0;
     }
-    if inclusive {
-        div_round_half_up(
-            base_minor.saturating_mul(rate_bps),
-            10_000i64.saturating_add(rate_bps),
-        )
+    let numerator = base_minor as i128 * rate_bps as i128;
+    let denominator = if inclusive {
+        10_000i128 + rate_bps as i128
     } else {
-        div_round_half_up(base_minor.saturating_mul(rate_bps), 10_000)
-    }
+        10_000
+    };
+    div_round_half_up_i128(numerator, denominator).clamp(0, i64::MAX as i128) as i64
 }
 
 /// Split an amount proportionally by quantity, rounding half up, never exceeding the total.
@@ -151,7 +155,11 @@ pub fn proportional_amount(total_minor: i64, remaining_qty: i64, take_qty: i64) 
     if take_qty >= remaining_qty {
         return total_minor;
     }
-    div_round_half_up(total_minor.saturating_mul(take_qty), remaining_qty).clamp(0, total_minor)
+    div_round_half_up_i128(
+        total_minor as i128 * take_qty as i128,
+        remaining_qty as i128,
+    )
+    .clamp(0, total_minor as i128) as i64
 }
 
 /// Parse a user-entered decimal amount like "12.5" into piastres.
@@ -187,7 +195,7 @@ pub fn parse_amount(input: &str) -> Option<Money> {
             padded.parse::<i64>().ok()?
         }
     };
-    Some(Money(whole_minor + frac_minor))
+    Some(Money(whole_minor.checked_add(frac_minor)?))
 }
 
 #[cfg(test)]
@@ -210,6 +218,8 @@ mod tests {
         assert_eq!(parse_amount("12.345"), None);
         assert_eq!(parse_amount("-1"), None);
         assert_eq!(parse_amount("abc"), None);
+        assert_eq!(parse_amount("92233720368547758.07"), Some(Money(i64::MAX)));
+        assert_eq!(parse_amount("92233720368547758.08"), None);
     }
 
     #[test]
@@ -217,6 +227,8 @@ mod tests {
         assert_eq!(div_round_half_up(5, 2), 3);
         assert_eq!(div_round_half_up(4, 2), 2);
         assert_eq!(div_round_half_up(0, 10), 0);
+        assert_eq!(div_round_half_up(i64::MAX, 1), i64::MAX);
+        assert_eq!(div_round_half_up(i64::MAX, 2), i64::MAX / 2 + 1);
     }
 
     #[test]

@@ -62,7 +62,7 @@ pub fn list_categories(db: &Db, include_inactive: bool) -> AppResult<Vec<Categor
 }
 
 pub fn create_category(actor: &Actor, db: &Db, name: &str) -> AppResult<Category> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let name = name.trim();
     if name.chars().count() < 2 || name.chars().count() > 60 {
         return Err(AppError::new("error.category_name"));
@@ -91,7 +91,7 @@ pub fn create_category(actor: &Actor, db: &Db, name: &str) -> AppResult<Category
 }
 
 pub fn rename_category(actor: &Actor, db: &Db, id: i64, name: &str) -> AppResult<()> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let name = name.trim();
     if name.chars().count() < 2 || name.chars().count() > 60 {
         return Err(AppError::new("error.category_name"));
@@ -121,7 +121,7 @@ pub fn rename_category(actor: &Actor, db: &Db, id: i64, name: &str) -> AppResult
 }
 
 pub fn set_category_active(actor: &Actor, db: &Db, id: i64, active: bool) -> AppResult<()> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
         let existing =
@@ -153,7 +153,7 @@ pub fn list_products(
     db: &Db,
     filter: &products::ProductFilter,
 ) -> AppResult<Vec<Product>> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     let mut list = products::list(&conn, filter)?;
     attach_images(&conn, &mut list)?;
@@ -192,7 +192,7 @@ pub fn browse_for_sale(db: &Db, category_id: Option<i64>, limit: i64) -> AppResu
 }
 
 pub fn create_product(actor: &Actor, db: &Db, new: NewProduct) -> AppResult<Product> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let new = new.validate()?;
     let now = now_ms();
     let id = db.txn(|tx| {
@@ -272,7 +272,7 @@ pub fn create_product(actor: &Actor, db: &Db, new: NewProduct) -> AppResult<Prod
 }
 
 pub fn update_product(actor: &Actor, db: &Db, id: i64, edit: ProductEdit) -> AppResult<Product> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let edit = edit.validate()?;
     let now = now_ms();
     db.txn(|tx| {
@@ -343,7 +343,7 @@ pub fn update_product(actor: &Actor, db: &Db, id: i64, edit: ProductEdit) -> App
 }
 
 pub fn set_product_active(actor: &Actor, db: &Db, id: i64, active: bool) -> AppResult<()> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
         let product =
@@ -371,7 +371,7 @@ pub fn set_product_active(actor: &Actor, db: &Db, id: i64, active: bool) -> AppR
 }
 
 pub fn set_product_image(actor: &Actor, db: &Db, id: i64, bytes: &[u8]) -> AppResult<String> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let processed = images::process(bytes)?;
     let now = now_ms();
     let image = crate::domain::product::ProductImage {
@@ -399,7 +399,7 @@ pub fn set_product_image(actor: &Actor, db: &Db, id: i64, bytes: &[u8]) -> AppRe
 }
 
 pub fn low_stock(actor: &Actor, db: &Db, limit: i64) -> AppResult<Vec<Product>> {
-    let _ = actor;
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     let mut list = products::low_stock(&conn, limit)?;
     attach_images(&conn, &mut list)?;
@@ -412,7 +412,7 @@ pub fn next_sku(db: &Db) -> AppResult<String> {
 }
 
 pub fn rebuild_search_index(actor: &Actor, db: &Db) -> AppResult<i64> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
         let mut count = 0i64;

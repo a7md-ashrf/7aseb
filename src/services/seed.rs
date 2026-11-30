@@ -2,7 +2,7 @@ use crate::data::db::Db;
 use crate::data::users;
 use crate::domain::errors::AppResult;
 use crate::domain::product::NewProduct;
-use crate::domain::user::{Actor, Role};
+use crate::domain::user::Actor;
 use crate::services::password::PasswordHasher;
 use crate::services::{catalog, users as users_service};
 
@@ -17,18 +17,17 @@ pub fn seed_dev(db: &Db, hasher: &PasswordHasher) -> AppResult<()> {
         }
     }
 
-    let admin = crate::services::auth::setup_admin(
+    let first = crate::services::auth::setup_first_user(
         db,
         hasher,
-        "admin",
-        "مدير النظام",
+        "ahmed",
+        "أحمد أشرف",
         "Admin12345",
         "Admin12345",
         false,
     )?;
-    let actor = Actor::new(admin.admin.id, Role::Admin, None);
-    let (_cashier, _) =
-        users_service::create(&actor, db, hasher, "cashier", "أحمد الكاشير", Role::Cashier)?;
+    let actor = Actor::new(first.user.id, None);
+    let (_second, _) = users_service::create(&actor, db, hasher, "sara", "سارة")?;
 
     let drinks = catalog::create_category(&actor, db, "مشروبات")?;
     let grocery = catalog::create_category(&actor, db, "بقالة")?;
@@ -166,7 +165,7 @@ pub fn seed_dev(db: &Db, hasher: &PasswordHasher) -> AppResult<()> {
         )?;
     }
 
-    eprintln!("DEV SEED: admin/Admin12345 cashier/Cashier12345");
+    eprintln!("DEV SEED: ahmed/Admin12345");
     tracing::warn!("development seed data created; do not use in production");
     Ok(())
 }

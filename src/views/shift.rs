@@ -5,19 +5,21 @@ use crate::components::ui::{
     Badge, EmptyState, FieldError, MoneyText, PageHeader, SectionCard, Spinner, StatCard,
 };
 use crate::domain::shift::ShiftSummary;
+use crate::i18n::Language;
 use crate::platform::clock::format_datetime;
 use crate::routes::Route;
 use crate::services::{services, shifts};
 
-fn duration_label(started_at: i64, ended_at: Option<i64>) -> String {
+fn duration_label(started_at: i64, ended_at: Option<i64>, language: Language) -> String {
     let end = ended_at.unwrap_or_else(crate::platform::clock::now_ms);
     let minutes = ((end - started_at).max(0) / 60_000).max(0);
     let hours = minutes / 60;
     let rest = minutes % 60;
-    if hours > 0 {
-        format!("{hours}س {rest}د")
-    } else {
-        format!("{rest}د")
+    match (language, hours > 0) {
+        (Language::Ar, true) => format!("{hours}س {rest}د"),
+        (Language::Ar, false) => format!("{rest}د"),
+        (Language::En, true) => format!("{hours}h {rest}m"),
+        (Language::En, false) => format!("{rest}m"),
     }
 }
 
@@ -194,7 +196,7 @@ pub fn ShiftPage() -> Element {
                                     table { class: "data-table",
                                         thead {
                                             tr {
-                                                th { "{tr(\"cashier\")}" }
+                                                th { "{tr(\"user\")}" }
                                                 th { "{tr(\"started\")}" }
                                                 th { "{tr(\"ended\")}" }
                                                 th { "{tr(\"sales_count\")}" }
@@ -360,9 +362,9 @@ fn ShiftDetail(
             },
             div { class: "shift-detail-grid",
                 div { class: "detail-list",
-                    div { class: "summary-row", span { "{tr(\"cashier\")}" } strong { "{shift.user_name}" } }
+                    div { class: "summary-row", span { "{tr(\"user\")}" } strong { "{shift.user_name}" } }
                     div { class: "summary-row", span { "{tr(\"started\")}" } strong { dir: "ltr", "{format_datetime(shift.started_at)}" } }
-                    div { class: "summary-row", span { "{tr(\"duration\")}" } strong { dir: "ltr", "{duration_label(shift.started_at, None)}" } }
+                    div { class: "summary-row", span { "{tr(\"duration\")}" } strong { dir: "ltr", "{duration_label(shift.started_at, None, lang)}" } }
                     div { class: "summary-row", span { "{tr(\"sales_count\")}" } strong { dir: "ltr", "{summary.sales_count}" } }
                     div { class: "summary-row", span { "{tr(\"sales_total\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(summary.sales_gross_minor)}" } }
                 }
@@ -434,5 +436,22 @@ fn ShiftHistoryRow(summary: ShiftSummary, symbol: String) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duration_is_localized() {
+        let started = 1_000_000;
+        let ended = started + 125 * 60_000;
+        assert_eq!(duration_label(started, Some(ended), Language::En), "2h 5m");
+        assert_eq!(duration_label(started, Some(ended), Language::Ar), "2س 5د");
+        assert_eq!(
+            duration_label(started, Some(started + 5 * 60_000), Language::En),
+            "5m"
+        );
     }
 }

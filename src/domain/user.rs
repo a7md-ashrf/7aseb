@@ -2,38 +2,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::errors::{AppError, AppResult};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Role {
-    Admin,
-    Cashier,
-}
-
-impl Role {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Role::Admin => "admin",
-            Role::Cashier => "cashier",
-        }
-    }
-
-    pub fn parse(value: &str) -> Self {
-        match value {
-            "admin" => Role::Admin,
-            _ => Role::Cashier,
-        }
-    }
-
-    pub fn is_admin(self) -> bool {
-        matches!(self, Role::Admin)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct User {
     pub id: i64,
     pub username: String,
     pub display_name: String,
-    pub role: Role,
     pub is_active: bool,
     pub must_change_password: bool,
     pub created_at: i64,
@@ -44,25 +17,12 @@ pub struct User {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Actor {
     pub user_id: i64,
-    pub role: Role,
     pub shift_id: Option<i64>,
 }
 
 impl Actor {
-    pub fn new(user_id: i64, role: Role, shift_id: Option<i64>) -> Self {
-        Self {
-            user_id,
-            role,
-            shift_id,
-        }
-    }
-
-    pub fn require_admin(&self) -> AppResult<()> {
-        if self.role.is_admin() {
-            Ok(())
-        } else {
-            Err(AppError::new("error.forbidden"))
-        }
+    pub fn new(user_id: i64, shift_id: Option<i64>) -> Self {
+        Self { user_id, shift_id }
     }
 
     pub fn require_shift(&self) -> AppResult<i64> {

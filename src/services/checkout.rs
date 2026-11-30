@@ -129,6 +129,7 @@ pub fn checkout(
     cart.coalesce_duplicates();
 
     db.txn(|tx| {
+        crate::data::users::verify_actor(tx, actor)?;
         let open =
             shifts::current_open(tx)?.ok_or_else(|| AppError::new("error.no_active_shift"))?;
         if open.id != shift_id || open.user_id != actor.user_id {
@@ -168,6 +169,9 @@ pub fn checkout(
         }
 
         let priced = quote(&authoritative, settings.tax_config());
+        if priced.has_overflow {
+            return Err(AppError::new("error.numeric_overflow"));
+        }
         if priced.total_minor <= 0 {
             return Err(AppError::new("error.total_positive"));
         }
@@ -248,5 +252,5 @@ pub fn checkout(
 
 /// Cash amount due/change helpers used by the payment modal.
 pub fn change_for(total_minor: i64, received_minor: i64) -> Money {
-    Money((received_minor - total_minor).max(0))
+    Money(received_minor.saturating_sub(total_minor).max(0))
 }

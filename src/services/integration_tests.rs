@@ -1,16 +1,15 @@
 use crate::data::db::Db;
 use crate::domain::product::{NewProduct, Product};
-use crate::domain::returns::{ManagerCredentials, ReturnRequest};
+use crate::domain::returns::ReturnRequest;
 use crate::domain::sale::{Cart, CheckoutRequest, PaymentMethod, SaleStatus};
 use crate::domain::settings::Settings;
-use crate::domain::user::{Actor, Role, User};
+use crate::domain::user::{Actor, User};
 use crate::services::auth::{self, LoginOutcome};
 use crate::services::password::PasswordHasher;
 use crate::services::{catalog, checkout, inventory, reports, returns, users};
-use crate::services::settings as settings_service;
 
-const ADMIN_PASSWORD: &str = "AdminPass123";
-const CASHIER_PASSWORD: &str = "CashierPass123";
+const FIRST_USER_PASSWORD: &str = "UserPass123";
+const SECOND_USER_PASSWORD: &str = "SecondPass123";
 
 struct Fixture {
     db: Db,
@@ -23,24 +22,24 @@ struct Fixture {
 fn setup() -> Fixture {
     let db = Db::open_in_memory().expect("in-memory db");
     let hasher = PasswordHasher::new(None);
-    let result = auth::setup_admin(
+    let result = auth::setup_first_user(
         &db,
         &hasher,
-        "admin",
-        "Store Admin",
-        ADMIN_PASSWORD,
-        ADMIN_PASSWORD,
+        "ahmed",
+        "Ahmed Ashraf",
+        FIRST_USER_PASSWORD,
+        FIRST_USER_PASSWORD,
         true,
     )
-    .expect("setup admin");
+    .expect("setup first user");
     assert!(result.recovery_code.is_some());
 
-    let session = match auth::login(&db, &hasher, "admin", ADMIN_PASSWORD, 0).expect("login") {
+    let session = match auth::login(&db, &hasher, "ahmed", FIRST_USER_PASSWORD, 0).expect("login") {
         LoginOutcome::LoggedIn(session) => session,
         other => panic!("unexpected login outcome: {other:?}"),
     };
     let shift_id = session.shift.as_ref().expect("shift").id;
-    let actor = Actor::new(session.user.id, session.user.role, Some(shift_id));
+    let actor = Actor::new(session.user.id, Some(shift_id));
     let settings = Settings::default();
     Fixture {
         db,
@@ -132,7 +131,6 @@ fn sale_and_partial_return_keep_ledger_consistent() {
         reason: "damaged".to_string(),
         note: None,
         receiptless: false,
-        approval: None,
     };
     let first = returns::create_return(
         &fixture.actor,
@@ -221,26 +219,25 @@ fn insufficient_stock_rolls_back_the_whole_sale() {
 }
 
 #[test]
-fn late_cashier_return_requires_admin_approval() {
+fn late_and_receiptless_returns_succeed_for_any_active_user() {
     let mut fixture = setup();
     let product = create_product(&fixture.db, &fixture.actor, 1_000, 5);
 
-    let (cashier, temporary) = users::create(
+    let (second_user, temporary) = users::create(
         &fixture.actor,
         &fixture.db,
         &fixture.hasher,
-        "cashier",
+        "sara",
         "Front Desk",
-        crate::domain::user::Role::Cashier,
     )
-    .expect("create cashier");
+    .expect("create second user");
     auth::complete_forced_change(
         &fixture.db,
         &fixture.hasher,
-        cashier.id,
-        CASHIER_PASSWORD,
-        CASHIER_PASSWORD,
-        "cashier",
+        second_user.id,
+        SECOND_USER_PASSWORD,
+        SECOND_USER_PASSWORD,
+        "sara",
     )
     .expect("forced change");
 
@@ -252,89 +249,72 @@ fn late_cashier_return_requires_admin_approval() {
         None,
         crate::domain::shift::END_REASON_LOGOUT,
     )
-    .expect("close admin shift");
+    .expect("close first shift");
 
     assert!(!temporary.is_empty());
 
-    let session = match auth::login(&fixture.db, &fixture.hasher, "cashier", CASHIER_PASSWORD, 0)
-        .expect("cashier login")
+    let session = match auth::login(
+        &fixture.db,
+        &fixture.hasher,
+        "sara",
+        SECOND_USER_PASSWORD,
+        0,
+    )
+    .expect("second user login")
     {
         LoginOutcome::LoggedIn(session) => session,
-        other => panic!("unexpected cashier login outcome: {other:?}"),
+        other => panic!("unexpected login outcome: {other:?}"),
     };
-    let cashier_actor = Actor::new(
+    let second_actor = Actor::new(
         session.user.id,
-        session.user.role,
-        Some(session.shift.as_ref().expect("cashier shift").id),
+        Some(session.shift.as_ref().expect("second shift").id),
     );
-    fixture.actor = cashier_actor;
+    fixture.actor = second_actor;
     fixture.settings.return_window_days = 0;
 
     let sale = checkout_cash(&fixture, &product, 1, 1_000);
     std::thread::sleep(std::time::Duration::from_millis(10));
 
     let eligibility = returns::eligibility(
-        &cashier_actor,
+        &second_actor,
         &fixture.db,
         sale.sale.id,
         &fixture.settings,
-        false,
+        true,
     )
     .expect("eligibility");
     assert!(eligibility.is_late);
-    assert!(eligibility.requires_approval);
+    assert!(eligibility.is_receiptless);
 
-    let base_request = ReturnRequest {
+    let request = ReturnRequest {
         sale_id: sale.sale.id,
-        receipt_no: Some(sale.sale.receipt_no.clone()),
+        receipt_no: None,
         items: vec![(eligibility.lines[0].sale_item_id, 1)],
-        reason: "late return".to_string(),
+        reason: "late receiptless return".to_string(),
         note: None,
-        receiptless: false,
-        approval: None,
+        receiptless: true,
     };
 
-    let rejected = returns::create_return(
-        &cashier_actor,
+    let completed = returns::create_return(
+        &second_actor,
         &fixture.db,
         &fixture.hasher,
         &fixture.settings,
-        &base_request,
+        &request,
     )
-    .expect_err("approval required");
-    assert_eq!(rejected.key, "return.approval_required");
-
-    let approved_request = ReturnRequest {
-        approval: Some(ManagerCredentials {
-            username: "admin".to_string(),
-            password: ADMIN_PASSWORD.to_string(),
-        }),
-        ..base_request
-    };
-    let approved = returns::create_return(
-        &cashier_actor,
-        &fixture.db,
-        &fixture.hasher,
-        &fixture.settings,
-        &approved_request,
-    )
-    .expect("approved late return");
-    assert_eq!(approved.ret.approved_by, Some(fixture.user.id));
+    .expect("late receiptless return");
+    assert_eq!(completed.ret.processed_by, second_user.id);
+    assert_eq!(completed.ret.approved_by, None);
 }
 
 #[test]
-fn last_active_admin_cannot_be_deactivated_or_demoted() {
+fn user_cannot_deactivate_self() {
     let fixture = setup();
     let deactivate = users::set_active(&fixture.actor, &fixture.db, fixture.user.id, false);
     assert_eq!(deactivate.unwrap_err().key, "error.self_deactivate");
 
-    let demote = users::set_role(
-        &fixture.actor,
-        &fixture.db,
-        fixture.user.id,
-        crate::domain::user::Role::Cashier,
-    );
-    assert_eq!(demote.unwrap_err().key, "error.last_admin");
+    let force = users::force_logout(&fixture.actor, &fixture.db, fixture.user.id);
+    assert_eq!(force.unwrap_err().key, "error.self_deactivate");
 }
 
 #[test]
@@ -412,7 +392,6 @@ fn profit_is_zero_after_full_refund_of_taxed_sale() {
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
-        approval: None,
     };
     returns::create_return(
         &fixture.actor,
@@ -463,7 +442,6 @@ fn profit_is_zero_after_full_refund_of_taxed_sale() {
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
-        approval: None,
     };
     returns::create_return(
         &inclusive.actor,
@@ -522,7 +500,6 @@ fn append_only_triggers_protect_returns_auth_events_and_sales_tax() {
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
-        approval: None,
     };
     let ret = returns::create_return(
         &fixture.actor,
@@ -569,13 +546,17 @@ fn unlock_and_reauth_enforce_brute_force_lockout() {
     let fixture = setup();
     for _ in 0..5 {
         let failure =
-            auth::unlock(&fixture.db, &fixture.hasher, &fixture.user, "WrongPass123")
-                .unwrap_err();
+            auth::unlock(&fixture.db, &fixture.hasher, &fixture.user, "WrongPass123").unwrap_err();
         assert_eq!(failure.key, "auth.wrong_password");
     }
     // The 6th attempt is locked out even with the correct password.
-    let locked =
-        auth::unlock(&fixture.db, &fixture.hasher, &fixture.user, ADMIN_PASSWORD).unwrap_err();
+    let locked = auth::unlock(
+        &fixture.db,
+        &fixture.hasher,
+        &fixture.user,
+        FIRST_USER_PASSWORD,
+    )
+    .unwrap_err();
     assert_eq!(locked.key, "auth.locked");
 
     for _ in 0..5 {
@@ -592,7 +573,7 @@ fn unlock_and_reauth_enforce_brute_force_lockout() {
         &fixture.db,
         &fixture.hasher,
         fixture.user.id,
-        ADMIN_PASSWORD,
+        FIRST_USER_PASSWORD,
     )
     .unwrap_err();
     assert_eq!(locked.key, "auth.locked");
@@ -601,65 +582,59 @@ fn unlock_and_reauth_enforce_brute_force_lockout() {
 #[test]
 fn forced_password_change_rejects_same_temporary_password() {
     let fixture = setup();
-    let (cashier, temporary) = users::create(
+    let (second_user, temporary) = users::create(
         &fixture.actor,
         &fixture.db,
         &fixture.hasher,
-        "cashier",
+        "sara",
         "Front Desk",
-        Role::Cashier,
     )
     .unwrap();
     let failure = auth::complete_forced_change(
         &fixture.db,
         &fixture.hasher,
-        cashier.id,
+        second_user.id,
         &temporary,
         &temporary,
-        "cashier",
+        "sara",
     )
     .unwrap_err();
     assert_eq!(failure.key, "error.password_same_as_old");
 }
 
 #[test]
-fn stale_actor_is_rejected_after_deactivation_or_demotion() {
+fn stale_actor_is_rejected_after_deactivation() {
     let fixture = setup();
     let (other, temporary) = users::create(
         &fixture.actor,
         &fixture.db,
         &fixture.hasher,
-        "admin_two",
-        "Second Admin",
-        Role::Admin,
+        "user_two",
+        "Second User",
     )
     .unwrap();
-    auth::complete_forced_change(
+    let other = auth::complete_forced_change(
         &fixture.db,
         &fixture.hasher,
         other.id,
         "OtherPass123",
         "OtherPass123",
-        "admin_two",
+        "user_two",
     )
     .unwrap();
     assert!(!temporary.is_empty());
-    let stale = Actor::new(other.id, Role::Admin, None);
+    let stale = Actor::new(other.id, None);
 
     users::set_active(&fixture.actor, &fixture.db, other.id, false).unwrap();
     let failure = create_product_result(&fixture.db, &stale);
     assert_eq!(failure.unwrap_err().key, "auth.inactive");
-
-    users::set_active(&fixture.actor, &fixture.db, other.id, true).unwrap();
-    users::set_role(&fixture.actor, &fixture.db, other.id, Role::Cashier).unwrap();
-    let failure = create_product_result(&fixture.db, &stale);
-    assert_eq!(failure.unwrap_err().key, "error.forbidden");
+    let unlock = auth::unlock(&fixture.db, &fixture.hasher, &other, "OtherPass123");
+    assert_eq!(unlock.unwrap_err().key, "auth.inactive");
+    let language = crate::services::settings::set_language(&fixture.db, Some(&stale), "en");
+    assert_eq!(language.unwrap_err().key, "auth.inactive");
 }
 
-fn create_product_result(
-    db: &Db,
-    actor: &Actor,
-) -> crate::domain::errors::AppResult<Product> {
+fn create_product_result(db: &Db, actor: &Actor) -> crate::domain::errors::AppResult<Product> {
     catalog::create_product(
         actor,
         db,
@@ -678,17 +653,6 @@ fn create_product_result(
             is_active: true,
         },
     )
-}
-
-#[test]
-fn force_end_shift_respects_manager_override_setting() {
-    let mut fixture = setup();
-    fixture.settings.manager_override_enabled = false;
-    settings_service::update(&fixture.actor, &fixture.db, &fixture.settings).unwrap();
-    let failure =
-        auth::force_end_active_shift(&fixture.db, &fixture.hasher, "admin", ADMIN_PASSWORD)
-            .unwrap_err();
-    assert_eq!(failure.key, "error.approval_disabled");
 }
 
 #[test]
@@ -745,6 +709,126 @@ fn active_product_cannot_use_inactive_category() {
 }
 
 #[test]
+fn backup_restore_round_trip_restores_data_and_preserves_a_safety_copy() {
+    let fixture = setup();
+    let product = create_product(&fixture.db, &fixture.actor, 1_000, 10);
+    let root = std::path::PathBuf::from("target")
+        .join(format!("backup-restore-round-trip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = crate::platform::paths::Paths {
+        data_dir: root.clone(),
+        db_path: root.join("unused.sqlite3"),
+        backup_dir: root.join("backups"),
+        log_dir: root.join("logs"),
+        lock_path: root.join(".haseb.lock"),
+    };
+    let source = crate::services::backup::create_backup(
+        &fixture.db,
+        &fixture.settings,
+        &paths,
+        "integration",
+        Some(fixture.user.id),
+        fixture.actor.shift_id,
+    )
+    .unwrap();
+    inventory::adjust(
+        &fixture.actor,
+        &fixture.db,
+        product.id,
+        5,
+        "post-backup change",
+        crate::data::stock::MovementType::Adjustment,
+    )
+    .unwrap();
+
+    let safety = crate::services::backup::restore(
+        &fixture.actor,
+        &fixture.db,
+        &fixture.hasher,
+        &fixture.settings,
+        &paths,
+        &source,
+        FIRST_USER_PASSWORD,
+    )
+    .unwrap();
+    crate::services::backup::validate(&safety).unwrap();
+    {
+        let conn = fixture.db.lock().unwrap();
+        let stock: i64 = conn
+            .query_row(
+                "SELECT stock_qty FROM products WHERE id = ?1",
+                [product.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stock, 10);
+        let restore_audits: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM audit_events WHERE action = 'backup_restored'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(restore_audits, 1);
+    }
+
+    // Simulate the mandatory process restart's stale-shift recovery.
+    let closed = fixture
+        .db
+        .txn(|tx| crate::data::shifts::close_stale(tx, crate::platform::clock::now_ms()))
+        .unwrap();
+    assert_eq!(closed.len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn numeric_overflow_rolls_back_checkout_and_stock_adjustment() {
+    let fixture = setup();
+    let product = create_product(&fixture.db, &fixture.actor, i64::MAX, 2);
+    let failure = checkout::checkout(
+        &fixture.actor,
+        &fixture.db,
+        &CheckoutRequest {
+            cart: cart_for(&product, 2),
+            payment_method: PaymentMethod::Cash,
+            cash_received_minor: Some(i64::MAX),
+        },
+        &fixture.settings,
+    )
+    .unwrap_err();
+    assert_eq!(failure.key, "error.numeric_overflow");
+
+    let failure = inventory::adjust(
+        &fixture.actor,
+        &fixture.db,
+        product.id,
+        i64::MAX,
+        "overflow",
+        crate::data::stock::MovementType::Adjustment,
+    )
+    .unwrap_err();
+    assert_eq!(failure.key, "error.numeric_overflow");
+
+    let conn = fixture.db.lock().unwrap();
+    let stock: i64 = conn
+        .query_row(
+            "SELECT stock_qty FROM products WHERE id = ?1",
+            [product.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stock, 2);
+    let sales: i64 = conn
+        .query_row("SELECT COUNT(*) FROM sales", [], |row| row.get(0))
+        .unwrap();
+    let movements: i64 = conn
+        .query_row("SELECT COUNT(*) FROM stock_movements", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(sales, 0);
+    assert_eq!(movements, 1);
+}
+
+#[test]
 fn virtual_dom_renders_auth_split_and_lock_overlay_without_untranslated_keys_or_logout_loophole() {
     use dioxus::prelude::*;
 
@@ -782,4 +866,215 @@ fn virtual_dom_renders_auth_split_and_lock_overlay_without_untranslated_keys_or_
             "raw key {key} rendered in HTML"
         );
     }
+}
+
+#[test]
+fn recovery_reset_only_closes_the_recovered_users_shift() {
+    let fixture = setup();
+    let original_shift_id = fixture.actor.require_shift().unwrap();
+    let (other, _temporary) = users::create(
+        &fixture.actor,
+        &fixture.db,
+        &fixture.hasher,
+        "recovery_user",
+        "Recovery User",
+    )
+    .unwrap();
+    auth::complete_forced_change(
+        &fixture.db,
+        &fixture.hasher,
+        other.id,
+        SECOND_USER_PASSWORD,
+        SECOND_USER_PASSWORD,
+        "recovery_user",
+    )
+    .unwrap();
+    let first_code =
+        auth::generate_recovery_code(&fixture.db, &fixture.hasher, other.id, SECOND_USER_PASSWORD)
+            .unwrap();
+
+    auth::reset_with_recovery(
+        &fixture.db,
+        &fixture.hasher,
+        "recovery_user",
+        &first_code,
+        "RecoveredPass123",
+        "RecoveredPass123",
+    )
+    .unwrap();
+    {
+        let conn = fixture.db.lock().unwrap();
+        let open = crate::data::shifts::current_open(&conn)
+            .unwrap()
+            .expect("original user's shift must remain open");
+        assert_eq!(open.id, original_shift_id);
+        assert_eq!(open.user_id, fixture.user.id);
+    }
+
+    let second_code =
+        auth::generate_recovery_code(&fixture.db, &fixture.hasher, other.id, "RecoveredPass123")
+            .unwrap();
+    auth::close_current_shift(
+        &fixture.db,
+        &fixture.user,
+        original_shift_id,
+        None,
+        None,
+        crate::domain::shift::END_REASON_LOGOUT,
+    )
+    .unwrap();
+    let other_session = match auth::login(
+        &fixture.db,
+        &fixture.hasher,
+        "recovery_user",
+        "RecoveredPass123",
+        0,
+    )
+    .unwrap()
+    {
+        LoginOutcome::LoggedIn(session) => session,
+        outcome => panic!("unexpected login outcome: {outcome:?}"),
+    };
+    let other_shift_id = other_session.shift.as_ref().unwrap().id;
+
+    auth::reset_with_recovery(
+        &fixture.db,
+        &fixture.hasher,
+        "recovery_user",
+        &second_code,
+        "RecoveredAgain123",
+        "RecoveredAgain123",
+    )
+    .unwrap();
+    let conn = fixture.db.lock().unwrap();
+    assert!(crate::data::shifts::current_open(&conn).unwrap().is_none());
+    let closed = crate::data::shifts::find(&conn, other_shift_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        closed.end_reason.as_deref(),
+        Some(crate::domain::shift::END_REASON_PASSWORD_RESET)
+    );
+}
+
+#[test]
+fn temporary_password_cannot_force_end_a_shift_and_shift_close_checks_ownership() {
+    let fixture = setup();
+    let shift_id = fixture.actor.require_shift().unwrap();
+    let (other, temporary) = users::create(
+        &fixture.actor,
+        &fixture.db,
+        &fixture.hasher,
+        "temporary_user",
+        "Temporary User",
+    )
+    .unwrap();
+
+    let forced =
+        auth::force_end_active_shift(&fixture.db, &fixture.hasher, "temporary_user", &temporary);
+    assert_eq!(forced.unwrap_err().key, "must_change_password");
+
+    let other = auth::complete_forced_change(
+        &fixture.db,
+        &fixture.hasher,
+        other.id,
+        SECOND_USER_PASSWORD,
+        SECOND_USER_PASSWORD,
+        "temporary_user",
+    )
+    .unwrap();
+    let wrong_owner = auth::close_current_shift(
+        &fixture.db,
+        &other,
+        shift_id,
+        None,
+        None,
+        crate::domain::shift::END_REASON_LOGOUT,
+    );
+    assert_eq!(wrong_owner.unwrap_err().key, "error.shift_mismatch");
+    let conn = fixture.db.lock().unwrap();
+    assert_eq!(
+        crate::data::shifts::current_open(&conn)
+            .unwrap()
+            .unwrap()
+            .user_id,
+        fixture.user.id
+    );
+}
+
+#[test]
+fn auth_routes_are_canonical_for_every_session_stage() {
+    use crate::routes::Route;
+    use crate::views::shell::auth_route_target;
+
+    assert_eq!(
+        auth_route_target(&Route::Login {}, false, false, false),
+        Some(Route::Setup {})
+    );
+    assert_eq!(
+        auth_route_target(&Route::Forgot {}, false, false, false),
+        Some(Route::Setup {})
+    );
+    assert_eq!(
+        auth_route_target(&Route::Setup {}, false, false, false),
+        None
+    );
+    assert_eq!(
+        auth_route_target(&Route::Setup {}, true, false, false),
+        Some(Route::Login {})
+    );
+    assert_eq!(
+        auth_route_target(&Route::ChangePassword {}, true, false, false),
+        Some(Route::Login {})
+    );
+    assert_eq!(
+        auth_route_target(&Route::Login {}, true, false, false),
+        None
+    );
+    assert_eq!(
+        auth_route_target(&Route::Forgot {}, true, false, false),
+        None
+    );
+    assert_eq!(
+        auth_route_target(&Route::Login {}, true, false, true),
+        Some(Route::ChangePassword {})
+    );
+    assert_eq!(
+        auth_route_target(&Route::ChangePassword {}, true, false, true),
+        None
+    );
+    for route in [
+        Route::Setup {},
+        Route::Login {},
+        Route::Forgot {},
+        Route::ChangePassword {},
+    ] {
+        assert_eq!(
+            auth_route_target(&route, true, true, false),
+            Some(Route::Dashboard {})
+        );
+    }
+}
+
+#[test]
+fn restart_gate_replaces_all_routes_after_restore() {
+    use dioxus::prelude::*;
+
+    fn harness() -> Element {
+        let mut state =
+            use_context_provider(|| crate::app::AppState::new_for_test(Settings::default(), true));
+        state.restart_required.set(true);
+        rsx! {
+            crate::views::shell::RestartGate {
+                div { "data-testid": "protected-router-outlet" }
+            }
+        }
+    }
+
+    let mut dom = VirtualDom::new(harness);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+    assert!(html.contains("data-testid=\"restart-required\""));
+    assert!(!html.contains("data-testid=\"protected-router-outlet\""));
+    assert!(!html.contains(">restore_requires_restart<"));
 }

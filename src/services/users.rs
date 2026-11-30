@@ -3,8 +3,8 @@ use rusqlite::Connection;
 use crate::data::db::Db;
 use crate::data::{audit, users};
 use crate::domain::errors::{AppError, AppResult};
-use crate::domain::shift::END_REASON_FORCED_ADMIN;
-use crate::domain::user::{validate_display_name, validate_username, Actor, Role, User};
+use crate::domain::shift::END_REASON_FORCED;
+use crate::domain::user::{validate_display_name, validate_username, Actor, User};
 use crate::platform::clock::now_ms;
 use crate::services::auth::close_user_shift;
 use crate::services::password::{temporary_password, PasswordHasher};
@@ -19,16 +19,16 @@ pub fn replace_user_password(
     users::update_password(conn, user_id, hash, must_change, now)
 }
 
-/// DB-verified admin gate: rejects stale actors whose user was deleted,
-/// deactivated or demoted after their session was created.
-pub fn require_admin(db: &Db, actor: &Actor) -> AppResult<()> {
+/// DB-verified active-user gate: rejects stale actors whose user was deleted
+/// or deactivated after their session was created.
+pub fn require_active_user(db: &Db, actor: &Actor) -> AppResult<()> {
     let conn = db.lock()?;
-    users::verify_actor(&conn, actor, true)?;
+    users::verify_actor(&conn, actor)?;
     Ok(())
 }
 
 pub fn list(actor: &Actor, db: &Db) -> AppResult<Vec<User>> {
-    require_admin(db, actor)?;
+    require_active_user(db, actor)?;
     let conn = db.lock()?;
     users::list(&conn)
 }
@@ -39,9 +39,8 @@ pub fn create(
     hasher: &PasswordHasher,
     username: &str,
     display_name: &str,
-    role: Role,
 ) -> AppResult<(User, String)> {
-    require_admin(db, actor)?;
+    require_active_user(db, actor)?;
     let username = validate_username(username)?;
     let display_name = validate_display_name(display_name)?;
     let temporary = temporary_password();
@@ -58,7 +57,6 @@ pub fn create(
                 username: &username,
                 display_name: &display_name,
                 password_hash: &hash,
-                role,
                 must_change_password: true,
                 created_by: Some(actor.user_id),
             },
@@ -72,8 +70,7 @@ pub fn create(
             Some(&id.to_string()),
             Some(serde_json::json!({
                 "username": username,
-                "display_name": display_name,
-                "role": role.as_str()
+                "display_name": display_name
             })),
             actor.shift_id,
             now,
@@ -93,7 +90,7 @@ pub fn reset_password(
     hasher: &PasswordHasher,
     user_id: i64,
 ) -> AppResult<String> {
-    require_admin(db, actor)?;
+    require_active_user(db, actor)?;
     if actor.user_id == user_id {
         return Err(AppError::new("error.use_account_page"));
     }
@@ -106,7 +103,7 @@ pub fn reset_password(
 }
 
 pub fn set_active(actor: &Actor, db: &Db, user_id: i64, active: bool) -> AppResult<()> {
-    require_admin(db, actor)?;
+    require_active_user(db, actor)?;
     if !active && actor.user_id == user_id {
         return Err(AppError::new("error.self_deactivate"));
     }
@@ -114,12 +111,8 @@ pub fn set_active(actor: &Actor, db: &Db, user_id: i64, active: bool) -> AppResu
     db.txn(|tx| {
         let target =
             users::find_by_id(tx, user_id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
-        if !active
-            && target.role == Role::Admin
-            && target.is_active
-            && users::count_active_admins(tx)? <= 1
-        {
-            return Err(AppError::new("error.last_admin"));
+        if !active && target.is_active && users::count_active_users(tx)? <= 1 {
+            return Err(AppError::new("error.last_active_user"));
         }
         users::set_active(tx, user_id, active, now)?;
         if !active {
@@ -127,7 +120,7 @@ pub fn set_active(actor: &Actor, db: &Db, user_id: i64, active: bool) -> AppResu
                 tx,
                 user_id,
                 actor.user_id,
-                END_REASON_FORCED_ADMIN,
+                END_REASON_FORCED,
                 "أُنهيت الوردية لأن الحساب تم تعطيله",
                 now,
             )?;
@@ -158,39 +151,11 @@ pub fn set_active(actor: &Actor, db: &Db, user_id: i64, active: bool) -> AppResu
     })
 }
 
-pub fn set_role(actor: &Actor, db: &Db, user_id: i64, role: Role) -> AppResult<()> {
-    require_admin(db, actor)?;
-    let now = now_ms();
-    db.txn(|tx| {
-        let target = users::find_by_id(tx, user_id)?
-            .ok_or_else(|| AppError::new("error.user_missing"))?;
-        if target.role == role {
-            return Ok(());
-        }
-        if target.role == Role::Admin
-            && role == Role::Cashier
-            && target.is_active
-            && users::count_active_admins(tx)? <= 1
-        {
-            return Err(AppError::new("error.last_admin"));
-        }
-        users::update_role(tx, user_id, role, now)?;
-        audit::log(
-            tx,
-            Some(actor.user_id),
-            "role_changed",
-            "user",
-            Some(&user_id.to_string()),
-            Some(serde_json::json!({"username": target.username, "old": target.role.as_str(), "new": role.as_str()})),
-            actor.shift_id,
-            now,
-        )?;
-        Ok(())
-    })
-}
-
 pub fn force_logout(actor: &Actor, db: &Db, user_id: i64) -> AppResult<bool> {
-    require_admin(db, actor)?;
+    require_active_user(db, actor)?;
+    if actor.user_id == user_id {
+        return Err(AppError::new("error.self_deactivate"));
+    }
     let now = now_ms();
     db.txn(|tx| {
         let target =
@@ -199,8 +164,8 @@ pub fn force_logout(actor: &Actor, db: &Db, user_id: i64) -> AppResult<bool> {
             tx,
             user_id,
             actor.user_id,
-            END_REASON_FORCED_ADMIN,
-            "أُنهيت الوردية بواسطة مدير",
+            END_REASON_FORCED,
+            "أُنهيت الوردية قسرياً",
             now,
         )?;
         audit::log(

@@ -4,12 +4,11 @@
 
 use dioxus::prelude::*;
 
-use crate::app::AppState;
 use crate::views;
 use crate::views::shell::{AppLayout, AuthLayout};
 
 /// Application routes. Auth routes use a branded split layout; everything
-/// else uses the role-aware application shell.
+/// else uses the application shell.
 #[derive(Debug, Clone, Routable, PartialEq)]
 #[rustfmt::skip]
 pub enum Route {
@@ -32,35 +31,33 @@ pub enum Route {
         ShiftPage {},
         #[route("/account")]
         Account {},
-        #[route("/admin")]
+        #[route("/dashboard")]
         Dashboard {},
-        #[route("/admin/products")]
+        #[route("/products")]
         Products {},
-        #[route("/admin/products/new")]
+        #[route("/products/new")]
         ProductNew {},
-        #[route("/admin/products/:id")]
+        #[route("/products/:id")]
         ProductEdit { id: i64 },
-        #[route("/admin/categories")]
+        #[route("/categories")]
         Categories {},
-        #[route("/admin/inventory")]
+        #[route("/inventory")]
         Inventory {},
-        #[route("/admin/sales")]
+        #[route("/sales")]
         Sales {},
-        #[route("/admin/sales/:id")]
+        #[route("/sales/:id")]
         SaleDetailPage { id: i64 },
-        #[route("/admin/returns")]
-        AdminReturns {},
-        #[route("/admin/users")]
+        #[route("/users")]
         Users {},
-        #[route("/admin/settings")]
+        #[route("/settings")]
         SettingsPage {},
-        #[route("/admin/audit")]
+        #[route("/audit")]
         AuditPage {},
-        #[route("/admin/reports")]
+        #[route("/reports")]
         ReportsPage {},
-        #[route("/admin/backups")]
+        #[route("/backups")]
         BackupsPage {},
-        #[route("/admin/diagnostics")]
+        #[route("/diagnostics")]
         DiagnosticsPage {},
         #[route("/:..segments")]
         NotFound { segments: Vec<String> },
@@ -93,7 +90,7 @@ fn Sell() -> Element {
 
 #[component]
 fn Returns() -> Element {
-    rsx! { views::returns::CashierReturnsPage {} }
+    rsx! { views::returns::ReturnsPage {} }
 }
 
 #[component]
@@ -106,88 +103,74 @@ fn Account() -> Element {
     rsx! { views::account::AccountPage {} }
 }
 
-fn admin_guard(children: Element) -> Element {
-    let state = use_context::<AppState>();
-    if state.is_admin() {
-        children
-    } else {
-        rsx! { views::shell::ForbiddenPage {} }
-    }
-}
-
 #[component]
 fn Dashboard() -> Element {
-    admin_guard(rsx! { views::dashboard::DashboardPage {} })
+    rsx! { views::dashboard::DashboardPage {} }
 }
 
 #[component]
 fn Products() -> Element {
-    admin_guard(rsx! { views::products::ProductsPage {} })
+    rsx! { views::products::ProductsPage {} }
 }
 
 #[component]
 fn ProductNew() -> Element {
-    admin_guard(rsx! { views::products::ProductFormPage { product_id: None } })
+    rsx! { views::products::ProductFormPage { product_id: None } }
 }
 
 #[component]
 fn ProductEdit(id: i64) -> Element {
-    admin_guard(rsx! { views::products::ProductFormPage { product_id: Some(id) } })
+    rsx! { views::products::ProductFormPage { product_id: Some(id) } }
 }
 
 #[component]
 fn Categories() -> Element {
-    admin_guard(rsx! { views::categories::CategoriesPage {} })
+    rsx! { views::categories::CategoriesPage {} }
 }
 
 #[component]
 fn Inventory() -> Element {
-    admin_guard(rsx! { views::inventory::InventoryPage {} })
+    rsx! { views::inventory::InventoryPage {} }
 }
 
 #[component]
 fn Sales() -> Element {
-    admin_guard(rsx! { views::sales::SalesPage {} })
+    rsx! { views::sales::SalesPage {} }
 }
 
 #[component]
 fn SaleDetailPage(id: i64) -> Element {
-    admin_guard(rsx! { views::sales::SaleDetailPage { sale_id: id } })
-}
-
-#[component]
-fn AdminReturns() -> Element {
-    admin_guard(rsx! { views::returns::AdminReturnsPage {} })
+    rsx! { views::sales::SaleDetailPage { sale_id: id } }
 }
 
 #[component]
 fn Users() -> Element {
-    admin_guard(rsx! { views::users::UsersPage {} })
+    rsx! { views::users::UsersPage {} }
 }
 
 #[component]
 fn SettingsPage() -> Element {
-    admin_guard(rsx! { views::settings::SettingsPage {} })
+    rsx! { views::settings::SettingsPage {} }
 }
 
 #[component]
 fn AuditPage() -> Element {
-    admin_guard(rsx! { views::audit::AuditPage {} })
+    rsx! { views::audit::AuditPage {} }
 }
 
 #[component]
 fn ReportsPage() -> Element {
-    admin_guard(rsx! { views::reports::ReportsPage {} })
+    rsx! { views::reports::ReportsPage {} }
 }
 
 #[component]
 fn BackupsPage() -> Element {
-    admin_guard(rsx! { views::backups::BackupsPage {} })
+    rsx! { views::backups::BackupsPage {} }
 }
 
 #[component]
 fn DiagnosticsPage() -> Element {
-    admin_guard(rsx! { views::diagnostics::DiagnosticsPage {} })
+    rsx! { views::diagnostics::DiagnosticsPage {} }
 }
 
 #[component]

@@ -4,7 +4,7 @@ use crate::app::AppState;
 use crate::components::ui::{
     Badge, ConfirmDialog, EmptyState, FieldError, Modal, PageHeader, SectionCard, Spinner,
 };
-use crate::domain::user::{Role, User};
+use crate::domain::user::User;
 use crate::platform::clock::format_datetime;
 use crate::services::{services, users};
 
@@ -13,21 +13,21 @@ enum UserAction {
     ToggleActive,
     ResetPassword,
     ForceLogout,
-    ToggleRole,
 }
 
 impl UserAction {
-    fn title(self, lang: crate::i18n::Language) -> String {
+    fn title(self, lang: crate::i18n::Language, target_is_active: bool) -> String {
         match self {
+            UserAction::ToggleActive if target_is_active => crate::i18n::t(lang, "deactivate"),
             UserAction::ToggleActive => crate::i18n::t(lang, "activate"),
             UserAction::ResetPassword => crate::i18n::t(lang, "reset_user_password"),
             UserAction::ForceLogout => crate::i18n::t(lang, "force_logout"),
-            UserAction::ToggleRole => crate::i18n::t(lang, "role"),
         }
     }
 
-    fn danger(self) -> bool {
+    fn danger(self, target_is_active: bool) -> bool {
         matches!(self, UserAction::ForceLogout)
+            || matches!(self, UserAction::ToggleActive) && target_is_active
     }
 }
 
@@ -36,13 +36,13 @@ pub fn UsersPage() -> Element {
     let mut state = use_context::<AppState>();
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
+    let current_user_id = state.user().map(|u| u.id);
 
     let tick = use_signal(|| 0u32);
     let mut error = use_signal(|| Option::<String>::None);
     let mut show_new = use_signal(|| false);
     let mut new_username = use_signal(String::new);
     let mut new_name = use_signal(String::new);
-    let mut new_role = use_signal(|| Role::Cashier);
     let mut modal_error = use_signal(|| Option::<String>::None);
     let mut busy = use_signal(|| false);
     let mut temp_password = use_signal(|| Option::<(String, String)>::None);
@@ -77,21 +77,18 @@ pub fn UsersPage() -> Element {
         busy.set(true);
         let username_value = new_username.read().clone();
         let name_value = new_name.read().clone();
-        let role_value = *new_role.read();
         match users::create(
             &actor,
             &services().db,
             services().hasher.as_ref(),
             &username_value,
             &name_value,
-            role_value,
         ) {
             Ok((user, temporary)) => {
                 busy.set(false);
                 show_new.set(false);
                 new_username.set(String::new());
                 new_name.set(String::new());
-                new_role.set(Role::Cashier);
                 modal_error.set(None);
                 temp_password.set(Some((user.username, temporary)));
                 state.ok("user_created");
@@ -169,24 +166,6 @@ pub fn UsersPage() -> Element {
                     }
                 }
             }
-            UserAction::ToggleRole => {
-                let role = if target.role == Role::Admin {
-                    Role::Cashier
-                } else {
-                    Role::Admin
-                };
-                match users::set_role(&actor, &services().db, target.id, role) {
-                    Ok(()) => {
-                        action_target.set(None);
-                        state.ok("saved");
-                        list.restart();
-                    }
-                    Err(failure) => {
-                        action_target.set(None);
-                        error.set(Some(tr(&failure.key).to_string()));
-                    }
-                }
-            }
         }
         busy.set(false);
     };
@@ -234,7 +213,6 @@ pub fn UsersPage() -> Element {
                                             tr {
                                                 th { "{tr(\"display_name\")}" }
                                                 th { "{tr(\"username\")}" }
-                                                th { "{tr(\"role\")}" }
                                                 th { "{tr(\"status\")}" }
                                                 th { "{tr(\"last_login\")}" }
                                                 th { "{tr(\"actions\")}" }
@@ -245,6 +223,7 @@ pub fn UsersPage() -> Element {
                                                 UserRow {
                                                     key: "{user.id}",
                                                     user,
+                                                    current_user_id,
                                                     lang,
                                                     on_action: move |(target, action)| action_target.set(Some((target, action))),
                                                 }
@@ -297,15 +276,6 @@ pub fn UsersPage() -> Element {
                             oninput: move |event| new_username.set(event.value()),
                         }
                     }
-                    label { class: "field span-2",
-                        span { "{tr(\"role\")}" }
-                        select {
-                            value: new_role.read().as_str(),
-                            onchange: move |event| new_role.set(Role::parse(&event.value())),
-                            option { value: "cashier", "{tr(\"cashier_role\")}" }
-                            option { value: "admin", "{tr(\"admin\")}" }
-                        }
-                    }
                 }
                 p { class: "muted small", "{tr(\"temp_password_warning\")}" }
                 FieldError { message: modal_error.read().clone() }
@@ -350,14 +320,13 @@ pub fn UsersPage() -> Element {
                     }
                     UserAction::ResetPassword => tr("reset_password_warning").to_string(),
                     UserAction::ForceLogout => tr("close_shift_confirm").to_string(),
-                    UserAction::ToggleRole => tr("are_you_sure").to_string(),
                 };
                 rsx! {
                     ConfirmDialog {
-                        title: action.title(lang),
+                        title: action.title(lang, target.is_active),
                         message,
                         confirm_label: tr("confirm").to_string(),
-                        danger: action.danger(),
+                        danger: action.danger(target.is_active),
                         on_confirm: move |_| run_action(),
                         on_cancel: move |_| action_target.set(None),
                     }
@@ -370,6 +339,7 @@ pub fn UsersPage() -> Element {
 #[component]
 fn UserRow(
     user: User,
+    current_user_id: Option<i64>,
     lang: crate::i18n::Language,
     on_action: EventHandler<(User, UserAction)>,
 ) -> Element {
@@ -377,9 +347,8 @@ fn UserRow(
     let toggle = user.clone();
     let reset = user.clone();
     let force = user.clone();
-    let role = user.clone();
     let active = user.is_active;
-    let role_value = user.role;
+    let is_self = Some(user.id) == current_user_id;
     let locked = user
         .locked_until
         .map(|until| until > crate::platform::clock::now_ms())
@@ -393,19 +362,6 @@ fn UserRow(
                 }
             }
             td { dir: "ltr", "{user.username}" }
-            td {
-                if role_value == Role::Admin {
-                    Badge {
-                        label: tr("admin").to_string(),
-                        tone: Some("info".to_string()),
-                    }
-                } else {
-                    Badge {
-                        label: tr("cashier_role").to_string(),
-                        tone: Some("neutral".to_string()),
-                    }
-                }
-            }
             td {
                 if locked {
                     Badge {
@@ -432,43 +388,37 @@ fn UserRow(
                 }
             }
             td {
-                div { class: "row gap-xs wrap",
-                    if active {
-                        button {
-                            class: "btn btn-ghost btn-sm",
-                            r#type: "button",
-                            onclick: move |_| on_action.call((toggle.clone(), UserAction::ToggleActive)),
-                            "{tr(\"deactivate\")}"
-                        }
-                    } else {
-                        button {
-                            class: "btn btn-ghost btn-sm",
-                            r#type: "button",
-                            onclick: move |_| on_action.call((toggle.clone(), UserAction::ToggleActive)),
-                            "{tr(\"activate\")}"
-                        }
-                    }
-                    button {
-                        class: "btn btn-ghost btn-sm",
-                        r#type: "button",
-                        onclick: move |_| on_action.call((reset.clone(), UserAction::ResetPassword)),
-                        "{tr(\"reset_password\")}"
-                    }
-                    button {
-                        class: "btn btn-ghost btn-sm",
-                        r#type: "button",
-                        onclick: move |_| on_action.call((role.clone(), UserAction::ToggleRole)),
-                        if role_value == Role::Admin {
-                            "{tr(\"cashier_role\")}"
+                if is_self {
+                    span { class: "muted", "—" }
+                } else {
+                    div { class: "row gap-xs wrap",
+                        if active {
+                            button {
+                                class: "btn btn-ghost btn-sm",
+                                r#type: "button",
+                                onclick: move |_| on_action.call((toggle.clone(), UserAction::ToggleActive)),
+                                "{tr(\"deactivate\")}"
+                            }
                         } else {
-                            "{tr(\"admin\")}"
+                            button {
+                                class: "btn btn-ghost btn-sm",
+                                r#type: "button",
+                                onclick: move |_| on_action.call((toggle.clone(), UserAction::ToggleActive)),
+                                "{tr(\"activate\")}"
+                            }
                         }
-                    }
-                    button {
-                        class: "btn btn-ghost btn-sm",
-                        r#type: "button",
-                        onclick: move |_| on_action.call((force.clone(), UserAction::ForceLogout)),
-                        "{tr(\"force_logout\")}"
+                        button {
+                            class: "btn btn-ghost btn-sm",
+                            r#type: "button",
+                            onclick: move |_| on_action.call((reset.clone(), UserAction::ResetPassword)),
+                            "{tr(\"reset_password\")}"
+                        }
+                        button {
+                            class: "btn btn-ghost btn-sm",
+                            r#type: "button",
+                            onclick: move |_| on_action.call((force.clone(), UserAction::ForceLogout)),
+                            "{tr(\"force_logout\")}"
+                        }
                     }
                 }
             }

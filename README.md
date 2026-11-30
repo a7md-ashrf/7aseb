@@ -1,58 +1,63 @@
-# Development
+# 7aseb (حاسب)
 
-Your new jumpstart project includes basic organization with an organized `assets` folder and a `components` folder.
-If you chose to develop with the router feature, you will also have a `views` folder.
+Arabic-first, offline desktop point-of-sale application built with Dioxus 0.7 and SQLite. It includes product and stock management, cash/card sales, returns, shifts, receipts, reports, users, backups, and audit history. Every active user currently has full application capabilities; there are no admin/cashier roles.
 
-```
-project/
-├─ assets/ # Any assets that are used by the app should be placed here
-├─ src/
-│  ├─ main.rs # The entrypoint for the app. It also defines the routes for the app.
-│  ├─ components/
-│  │  ├─ mod.rs # Defines the components module
-│  │  ├─ hero.rs # The Hero component for use in the home page
-│  │  ├─ echo.rs # The echo component uses server functions to communicate with the server
-│  ├─ views/ # The views each route will render in the app.
-│  │  ├─ mod.rs # Defines the module for the views route and re-exports the components for each route
-│  │  ├─ blog.rs # The component that will render at the /blog/:id route
-│  │  ├─ home.rs # The component that will render at the / route
-├─ Cargo.toml # The Cargo.toml file defines the dependencies and feature flags for your project
-```
+## Prerequisites
 
-### Automatic Tailwind (Dioxus 0.7+)
+- Stable Rust toolchain
+- Dioxus CLI 0.7.x (`cargo install dioxus-cli --locked`)
+- A C compiler for bundled SQLite
+- Platform requirements for Dioxus Desktop:
+  - macOS: Xcode Command Line Tools
+  - Windows: MSVC Build Tools and WebView2
+  - Linux: GTK/WebKitGTK development packages
 
-As of Dioxus 0.7, there no longer is a need to manually install tailwind. Simply `dx serve` and you're good to go!
-
-Automatic tailwind is supported by checking for a file called `tailwind.css` in your app's manifest directory (next to Cargo.toml). To customize the file, use the dioxus.toml:
-
-```toml
-[application]
-tailwind_input = "my.css"
-tailwind_output = "assets/out.css"
-```
-
-### Tailwind Manual Install
-
-To use tailwind plugins or manually customize tailwind, you can can install the Tailwind CLI and use it directly.
-
-1. Install npm: https://docs.npmjs.com/downloading-and-installing-node-js-and-npm
-2. Install the Tailwind CSS CLI: https://tailwindcss.com/docs/installation/tailwind-cli
-3. Run the following command in the root of the project to start the Tailwind CSS compiler:
+## Configure
 
 ```bash
-npx @tailwindcss/cli -i ./input.css -o ./assets/tailwind.css --watch
+cp .env.example .env
 ```
 
-### Serving Your App
+`.env` is local-only and must never be committed. Development loads it automatically; release builds use OS environment variables unless `HASEB_LOAD_DOTENV=1` is explicitly set.
 
-Run the following command in the root of your project to start developing with the default platform:
+Useful overrides:
+
+- `HASEB_DATA_DIR`: application data directory
+- `HASEB_DB_PATH`: exact SQLite path (takes precedence over `HASEB_DATA_DIR`)
+- `HASEB_DEV_SEED=true`: seed demo data in debug builds only; keep disabled for real use
+- `HASEB_PASSWORD_PEPPER`: optional base64 Argon2 pepper
+
+If a pepper is enabled, back it up separately. Losing or changing it makes existing passwords unverifiable. Database backups do not contain `.env` or the pepper.
+
+## Run and verify
 
 ```bash
-dx serve --platform desktop
+make desktop       # development with hot reload
+make verify        # formatting, all-target clippy, and all tests
+make release       # optimized desktop build
+make bundle        # distributable desktop package
 ```
 
-To run for a different platform, use the `--platform platform` flag. E.g.
+The equivalent individual checks are:
+
 ```bash
-dx serve --platform desktop
+cargo fmt --all -- --check
+cargo clippy -q --all-targets -- -D warnings
+cargo test --all-targets
 ```
 
+On a fresh database, the app asks for the first username, display name, and password. There are no default production credentials. Only one shift can be open per installation.
+
+## Data and recovery
+
+By default, application data is stored in the OS application-data directory:
+
+- macOS: `~/Library/Application Support/7aseb`
+- Windows: `%APPDATA%\7aseb`
+- Linux: `~/.local/share/7aseb`
+
+The database, product images, logs, lock file, and default backups live there. Choose an external backup folder in Settings for protection against disk failure. Restoring a backup requires an application restart so migrations and startup integrity checks run against the restored database.
+
+## Architectural limits
+
+This is a single-device, local SQLite application with no server or cloud sync. SQLite file access is not a hard security boundary, data is not encrypted at rest, card refunds are completed manually on the card terminal, and in-memory carts/held sales are lost on a crash. Sales, returns, stock movements, and audit history are protected as append-only records by application transactions and SQLite triggers.

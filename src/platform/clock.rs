@@ -23,10 +23,6 @@ pub fn format_datetime(ms: i64) -> String {
     local_from_ms(ms).format("%d/%m/%Y %H:%M").to_string()
 }
 
-pub fn format_time(ms: i64) -> String {
-    local_from_ms(ms).format("%H:%M").to_string()
-}
-
 /// Business date used for receipt numbering: local midnight mode.
 pub fn business_date(ms: i64) -> String {
     local_from_ms(ms).format("%Y%m%d").to_string()
@@ -54,11 +50,11 @@ pub fn return_deadline(created_at: i64, days: i64) -> i64 {
 /// Forward elapsed time between launches is normal and never an anomaly.
 pub fn detect_clock_anomaly(last_seen: Option<i64>, now: i64) -> Option<String> {
     let last = last_seen?;
-    let delta = now - last;
+    let delta = now.saturating_sub(last);
     if delta < -60_000 {
         Some(format!(
             "clock moved backwards by {} ms since last recorded activity",
-            -delta
+            delta.unsigned_abs()
         ))
     } else {
         None

@@ -1,9 +1,9 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::errors::{AppError, AppResult};
-use crate::domain::user::{Actor, Role, User};
+use crate::domain::user::{Actor, User};
 
-const USER_COLUMNS: &str = "id, username, display_name, role, is_active, must_change_password, \
+const USER_COLUMNS: &str = "id, username, display_name, is_active, must_change_password, \
      created_at, last_login_at, locked_until";
 
 fn map_user(row: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
@@ -11,12 +11,11 @@ fn map_user(row: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
         id: row.get(0)?,
         username: row.get(1)?,
         display_name: row.get(2)?,
-        role: Role::parse(&row.get::<_, String>(3)?),
-        is_active: row.get::<_, i64>(4)? == 1,
-        must_change_password: row.get::<_, i64>(5)? == 1,
-        created_at: row.get(6)?,
-        last_login_at: row.get(7)?,
-        locked_until: row.get(8)?,
+        is_active: row.get::<_, i64>(3)? == 1,
+        must_change_password: row.get::<_, i64>(4)? == 1,
+        created_at: row.get(5)?,
+        last_login_at: row.get(6)?,
+        locked_until: row.get(7)?,
     })
 }
 
@@ -35,7 +34,7 @@ pub fn find_by_username(conn: &Connection, username: &str) -> AppResult<Option<U
 }
 
 pub fn list(conn: &Connection) -> AppResult<Vec<User>> {
-    let sql = format!("SELECT {USER_COLUMNS} FROM users ORDER BY role, username");
+    let sql = format!("SELECT {USER_COLUMNS} FROM users ORDER BY username");
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
     let rows = stmt.query_map([], map_user).map_err(AppError::from)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
@@ -46,24 +45,21 @@ pub fn count_users(conn: &Connection) -> AppResult<i64> {
         .map_err(AppError::from)
 }
 
-/// Verify an in-memory `Actor` against the database: the user must exist,
-/// be active, and (when required) still hold the admin role. Rejects stale
-/// actors whose user was deactivated or demoted after the session started.
-pub fn verify_actor(conn: &Connection, actor: &Actor, require_admin: bool) -> AppResult<User> {
+/// Verify an in-memory `Actor` against the database: the user must exist
+/// and be active. Rejects stale actors whose user was deactivated after the
+/// session started.
+pub fn verify_actor(conn: &Connection, actor: &Actor) -> AppResult<User> {
     let user =
-        find_by_id(conn, actor.user_id)?.ok_or_else(|| AppError::new("error.forbidden"))?;
+        find_by_id(conn, actor.user_id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
     if !user.is_active {
         return Err(AppError::new("auth.inactive"));
-    }
-    if require_admin && user.role != Role::Admin {
-        return Err(AppError::new("error.forbidden"));
     }
     Ok(user)
 }
 
-pub fn count_active_admins(conn: &Connection) -> AppResult<i64> {
+pub fn count_active_users(conn: &Connection) -> AppResult<i64> {
     conn.query_row(
-        "SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1",
+        "SELECT COUNT(*) FROM users WHERE is_active = 1",
         [],
         |row| row.get(0),
     )
@@ -74,7 +70,6 @@ pub struct NewUser<'a> {
     pub username: &'a str,
     pub display_name: &'a str,
     pub password_hash: &'a str,
-    pub role: Role,
     pub must_change_password: bool,
     pub created_by: Option<i64>,
 }
@@ -84,12 +79,11 @@ pub fn insert(conn: &Connection, user: NewUser<'_>, now: i64) -> AppResult<i64> 
         "INSERT INTO users(
             username, display_name, password_hash, role, is_active, must_change_password,
             created_at, updated_at, password_changed_at, created_by
-         ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?6, ?6, ?7)",
+         ) VALUES (?1, ?2, ?3, 'admin', 1, ?4, ?5, ?5, ?5, ?6)",
         params![
             user.username,
             user.display_name,
             user.password_hash,
-            user.role.as_str(),
             if user.must_change_password { 1 } else { 0 },
             now,
             user.created_by,
@@ -144,15 +138,6 @@ pub fn update_display_name(
     conn.execute(
         "UPDATE users SET display_name = ?1, updated_at = ?2 WHERE id = ?3",
         params![display_name, now, id],
-    )
-    .map_err(AppError::from)?;
-    Ok(())
-}
-
-pub fn update_role(conn: &Connection, id: i64, role: Role, now: i64) -> AppResult<()> {
-    conn.execute(
-        "UPDATE users SET role = ?1, updated_at = ?2 WHERE id = ?3",
-        params![role.as_str(), now, id],
     )
     .map_err(AppError::from)?;
     Ok(())

@@ -9,10 +9,6 @@ pub struct Settings {
     pub currency_code: String,
     pub currency_symbol: String,
     pub return_window_days: i64,
-    pub require_receipt_for_cashier_return: bool,
-    pub allow_cashier_returns: bool,
-    pub refund_admin_threshold_minor: i64,
-    pub manager_override_enabled: bool,
     pub auto_lock_minutes: i64,
     pub cash_drawer_enabled: bool,
     pub tax_enabled: bool,
@@ -115,10 +111,6 @@ impl Settings {
             currency_code: with_default("currency_code"),
             currency_symbol: with_default("currency_symbol"),
             return_window_days: int("return_window_days").clamp(0, 3650),
-            require_receipt_for_cashier_return: boolean("require_receipt_for_cashier_return"),
-            allow_cashier_returns: boolean("allow_cashier_returns"),
-            refund_admin_threshold_minor: int("refund_admin_threshold_minor").max(0),
-            manager_override_enabled: boolean("manager_override_enabled"),
             auto_lock_minutes: int("auto_lock_minutes").clamp(0, 240),
             cash_drawer_enabled: boolean("cash_drawer_enabled"),
             tax_enabled: boolean("tax_enabled"),
@@ -159,22 +151,6 @@ impl Settings {
         put("currency_code", self.currency_code.clone());
         put("currency_symbol", self.currency_symbol.clone());
         put("return_window_days", self.return_window_days.to_string());
-        put(
-            "require_receipt_for_cashier_return",
-            bool_str(self.require_receipt_for_cashier_return),
-        );
-        put(
-            "allow_cashier_returns",
-            bool_str(self.allow_cashier_returns),
-        );
-        put(
-            "refund_admin_threshold_minor",
-            self.refund_admin_threshold_minor.to_string(),
-        );
-        put(
-            "manager_override_enabled",
-            bool_str(self.manager_override_enabled),
-        );
         put("auto_lock_minutes", self.auto_lock_minutes.to_string());
         put("cash_drawer_enabled", bool_str(self.cash_drawer_enabled));
         put("tax_enabled", bool_str(self.tax_enabled));

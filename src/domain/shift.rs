@@ -36,5 +36,5 @@ pub struct ShiftSummary {
 
 pub const END_REASON_LOGOUT: &str = "logout";
 pub const END_REASON_APP_RESTARTED: &str = "app_restarted";
-pub const END_REASON_FORCED_ADMIN: &str = "forced_admin";
+pub const END_REASON_FORCED: &str = "forced";
 pub const END_REASON_PASSWORD_RESET: &str = "password_reset";

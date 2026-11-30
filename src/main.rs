@@ -68,7 +68,7 @@ fn App() -> Element {
             lang: lang.code(),
             onpointerdown: move |_| state.touch(),
             onkeydown: move |_| state.touch(),
-            Router::<Route> {}
+            views::shell::RestartGate { Router::<Route> {} }
             components::ui::ToastHost {}
         }
     }

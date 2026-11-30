@@ -35,7 +35,7 @@ fn ensure_dir(dir: &Path) -> AppResult<()> {
 }
 
 fn timestamp() -> String {
-    chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
+    chrono::Local::now().format("%Y%m%d-%H%M%S-%3f").to_string()
 }
 
 pub fn create_backup(
@@ -55,8 +55,15 @@ pub fn create_backup(
         format!("-{reason}")
     };
     let destination = dir.join(format!("haseb-{stamp}{suffix}.sqlite3"));
-    db.backup_to(&destination)?;
-    db_mod::validate_backup_file(&destination)?;
+    if let Err(error) = db
+        .backup_to(&destination)
+        .and_then(|()| db_mod::validate_backup_file(&destination))
+    {
+        // A partial/invalid file must not make auto_daily believe that today's
+        // backup already succeeded.
+        let _ = std::fs::remove_file(&destination);
+        return Err(error);
+    }
     prune(&dir, settings.backup_retention)?;
 
     let conn = db.lock()?;
@@ -169,7 +176,7 @@ pub fn restore(
     backup_path: &Path,
     current_password: &str,
 ) -> AppResult<PathBuf> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     crate::services::auth::require_current_password(db, hasher, actor.user_id, current_password)?;
     db_mod::validate_backup_file(backup_path)?;
 

@@ -1,8 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::app::AppState;
-use crate::components::ui::{Badge, FieldError, PageHeader, SectionCard};
-use crate::domain::user::Role;
+use crate::components::ui::{FieldError, PageHeader, SectionCard};
 use crate::platform::clock::format_datetime;
 use crate::services::{auth, services};
 
@@ -71,7 +70,6 @@ pub fn AccountPage() -> Element {
         }
     };
 
-    let is_admin = user.role == Role::Admin;
     rsx! {
         div { class: "page-stack",
             PageHeader {
@@ -85,10 +83,6 @@ pub fn AccountPage() -> Element {
                         div {
                             h3 { "{user.display_name}" }
                             p { class: "muted", dir: "ltr", "@{user.username}" }
-                            Badge {
-                                label: if is_admin { tr("admin").to_string() } else { tr("cashier_role").to_string() },
-                                tone: Some(if is_admin { "brand".to_string() } else { "neutral".to_string() }),
-                            }
                         }
                     }
                     dl { class: "detail-list",
@@ -96,7 +90,6 @@ pub fn AccountPage() -> Element {
                         if let Some(last) = user.last_login_at {
                             div { dt { "{tr(\"last_login\")}" } dd { dir: "ltr", "{format_datetime(last)}" } }
                         }
-                        div { dt { "{tr(\"role\")}" } dd { if is_admin { "{tr(\"admin\")}" } else { "{tr(\"cashier_role\")}" } } }
                     }
                 }
                 SectionCard { title: tr("change_password").to_string(),
@@ -164,37 +157,35 @@ pub fn AccountPage() -> Element {
                     }
                 }
             }
-            if is_admin {
-                SectionCard {
-                    title: tr("generate_recovery_code").to_string(),
-                    subtitle: Some(tr("generate_recovery_desc").to_string()),
-                    div { class: "stack",
-                        if let Some(code) = recovery_code.read().clone() {
-                            div { class: "recovery-inline",
-                                code { dir: "ltr", "{code}" }
-                            }
-                            p { class: "warning-note", "{tr(\"recovery_code_warning\")}" }
+            SectionCard {
+                title: tr("generate_recovery_code").to_string(),
+                subtitle: Some(tr("generate_recovery_desc").to_string()),
+                div { class: "stack",
+                    if let Some(code) = recovery_code.read().clone() {
+                        div { class: "recovery-inline",
+                            code { dir: "ltr", "{code}" }
                         }
-                        form {
-                            class: "inline-form",
-                            onsubmit: move |event| {
-                                event.prevent_default();
-                                generate(());
-                            },
-                            label { class: "field grow",
-                                span { "{tr(\"current_password\")}" }
-                                input {
-                                    r#type: "password",
-                                    dir: "ltr",
-                                    value: "{recovery_password}",
-                                    oninput: move |event| recovery_password.set(event.value()),
-                                }
-                            }
-                            button { class: "btn btn-secondary", r#type: "submit", "{tr(\"generate_recovery\")}" }
-                        }
-                        FieldError { message: recovery_error.read().clone() }
-                        p { class: "muted small", "{tr(\"security_hint\")}" }
+                        p { class: "warning-note", "{tr(\"recovery_code_warning\")}" }
                     }
+                    form {
+                        class: "inline-form",
+                        onsubmit: move |event| {
+                            event.prevent_default();
+                            generate(());
+                        },
+                        label { class: "field grow",
+                            span { "{tr(\"current_password\")}" }
+                            input {
+                                r#type: "password",
+                                dir: "ltr",
+                                value: "{recovery_password}",
+                                oninput: move |event| recovery_password.set(event.value()),
+                            }
+                        }
+                        button { class: "btn btn-secondary", r#type: "submit", "{tr(\"generate_recovery\")}" }
+                    }
+                    FieldError { message: recovery_error.read().clone() }
+                    p { class: "muted small", "{tr(\"security_hint\")}" }
                 }
             }
             p { class: "muted small", "{tr(\"app_version\")}: {crate::services::APP_VERSION}" }

@@ -8,9 +8,7 @@ use crate::components::ui::{
     Badge, EmptyState, FieldError, Modal, MoneyText, PageHeader, SectionCard, Spinner,
 };
 use crate::data::returns::ReturnFilter;
-use crate::domain::returns::{
-    calculate_refund, ManagerCredentials, ReturnDetail, ReturnEligibility, ReturnRequest,
-};
+use crate::domain::returns::{calculate_refund, ReturnDetail, ReturnEligibility, ReturnRequest};
 use crate::domain::sale::{PaymentMethod, Sale, SaleDetail, SaleStatus};
 use crate::i18n::sale_status_key as status_key;
 use crate::platform::clock::format_datetime;
@@ -55,18 +53,13 @@ fn lookup_sale(
 ) -> Result<(SaleDetail, ReturnEligibility), crate::domain::errors::AppError> {
     let settings = state.settings.read().clone();
     let db = &services().db;
-    let detail = returns::admin_find_sale(actor, db, sale_id)?;
+    let detail = returns::find_sale(actor, db, sale_id)?;
     let eligibility = returns::eligibility(actor, db, sale_id, &settings, receiptless)?;
     Ok((detail, eligibility))
 }
 
 #[component]
-pub fn CashierReturnsPage() -> Element {
-    rsx! { ReturnWorkspace { admin_tools: false, on_done: move |_| {} } }
-}
-
-#[component]
-pub fn AdminReturnsPage() -> Element {
+pub fn ReturnsPage() -> Element {
     let state = use_context::<AppState>();
     let lang = state.lang();
     let mut tick = use_signal(|| 0u32);
@@ -77,22 +70,19 @@ pub fn AdminReturnsPage() -> Element {
                 title: tr("nav.returns").to_string(),
                 subtitle: Some(tr("returns_settings").to_string()),
             }
-            ReturnWorkspace { admin_tools: true, on_done: move |_| tick += 1 }
-            ReturnsAdminList { refresh: tick }
+            ReturnWorkspace { on_done: move |_| tick += 1 }
+            ReturnsList { refresh: tick }
         }
     }
 }
 
 #[component]
-fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
+fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
     let mut state = use_context::<AppState>();
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let symbol = state.settings.read().currency_symbol.clone();
     let settings = state.settings.read().clone();
-    let is_admin = state.is_admin();
-    let cashier_returns_enabled = is_admin || settings.allow_cashier_returns;
-    let require_receipt = settings.require_receipt_for_cashier_return && !is_admin;
 
     let mut receipt_no = use_signal(String::new);
     let mut receiptless = use_signal(|| false);
@@ -101,8 +91,6 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
     let mut quantities = use_signal(HashMap::<i64, i64>::new);
     let mut reason = use_signal(String::new);
     let mut note = use_signal(String::new);
-    let mut manager_username = use_signal(String::new);
-    let mut manager_password = use_signal(String::new);
     let mut error = use_signal(|| Option::<String>::None);
     let mut busy = use_signal(|| false);
     let mut receipt = use_signal(|| Option::<ReturnDetail>::None);
@@ -128,21 +116,12 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
         })
         .unwrap_or(0);
 
-    let over_threshold = settings.refund_admin_threshold_minor > 0
-        && selected_total > settings.refund_admin_threshold_minor;
-    let needs_approval = current_eligibility
-        .as_ref()
-        .map(|elig| !is_admin && (elig.requires_approval || over_threshold))
-        .unwrap_or(false);
-
     let mut clear_form = move || {
         sale.set(None);
         eligibility.set(None);
         quantities.set(HashMap::new());
         reason.set(String::new());
         note.set(String::new());
-        manager_username.set(String::new());
-        manager_password.set(String::new());
         receipt_no.set(String::new());
         search.set(String::new());
         search_results.set(Vec::new());
@@ -150,10 +129,7 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
     };
 
     let mut load_receipt = move || {
-        if !cashier_returns_enabled {
-            error.set(Some(tr("error.cashier_returns_disabled").to_string()));
-            return;
-        }
+        receiptless.set(false);
         let Some(actor) = state.actor() else {
             error.set(Some(tr("login_required").to_string()));
             return;
@@ -175,8 +151,6 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
                 eligibility.set(Some(elig));
                 reason.set(String::new());
                 note.set(String::new());
-                manager_username.set(String::new());
-                manager_password.set(String::new());
                 error.set(None);
             }
             Err(failure) => {
@@ -198,7 +172,7 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
             return;
         }
         searching.set(true);
-        match returns::admin_search_sales(&actor, &services().db, &value) {
+        match returns::search_sales(&actor, &services().db, &value) {
             Ok(list) => {
                 if list.is_empty() {
                     error.set(Some(tr("no_results").to_string()));
@@ -229,8 +203,6 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
                 eligibility.set(Some(elig));
                 reason.set(String::new());
                 note.set(String::new());
-                manager_username.set(String::new());
-                manager_password.set(String::new());
                 show_search.set(false);
                 error.set(None);
             }
@@ -275,17 +247,6 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
             error.set(Some(tr("select_items").to_string()));
             return;
         }
-        let approval = if needs_approval {
-            let username = manager_username.read().trim().to_string();
-            let password = manager_password.read().clone();
-            if username.is_empty() || password.is_empty() {
-                error.set(Some(tr("manager_required").to_string()));
-                return;
-            }
-            Some(ManagerCredentials { username, password })
-        } else {
-            None
-        };
         let request = ReturnRequest {
             sale_id: elig.sale_id,
             receipt_no: sale
@@ -303,7 +264,6 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
                 }
             },
             receiptless: *receiptless.read(),
-            approval,
         };
         busy.set(true);
         error.set(None);
@@ -324,8 +284,6 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
                 quantities.set(HashMap::new());
                 reason.set(String::new());
                 note.set(String::new());
-                manager_username.set(String::new());
-                manager_password.set(String::new());
                 receipt_no.set(String::new());
                 search.set(String::new());
                 search_results.set(Vec::new());
@@ -367,35 +325,31 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
                         "{tr(\"find_sale\")}"
                     }
                 }
-                if admin_tools {
-                    div { class: "row gap-md wrap",
-                        label { class: "check-row",
-                            input {
-                                r#type: "checkbox",
-                                checked: *receiptless.read(),
-                                onchange: move |event| {
-                                    receiptless.set(event.checked());
-                                    sale.set(None);
-                                    eligibility.set(None);
-                                },
-                            }
-                            span { "{tr(\"receiptless_return\")}" }
+                div { class: "row gap-md wrap",
+                    label { class: "check-row",
+                        input {
+                            r#type: "checkbox",
+                            checked: *receiptless.read(),
+                            onchange: move |event| {
+                                receiptless.set(event.checked());
+                                sale.set(None);
+                                eligibility.set(None);
+                            },
                         }
-                        button {
-                            class: "btn btn-secondary",
-                            r#type: "button",
-                            onclick: move |_| show_search.toggle(),
-                            "{tr(\"search_sales\")}"
-                        }
+                        span { "{tr(\"receiptless_return\")}" }
                     }
-                } else if require_receipt {
-                    p { class: "muted small", "{tr(\"receipt_required\")}" }
+                    button {
+                        class: "btn btn-secondary",
+                        r#type: "button",
+                        onclick: move |_| show_search.toggle(),
+                        "{tr(\"search_sales\")}"
+                    }
                 }
                 FieldError { message: error.read().clone() }
             }
         }
 
-        if *show_search.read() && admin_tools {
+        if *show_search.read() {
             SectionCard {
                 title: tr("select_sale").to_string(),
                 subtitle: Some(tr("search_sales").to_string()),
@@ -436,7 +390,7 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
                                 tr {
                                     th { "{tr(\"receipt_no\")}" }
                                     th { "{tr(\"date_time\")}" }
-                                    th { "{tr(\"cashier\")}" }
+                                    th { "{tr(\"user\")}" }
                                     th { "{tr(\"total\")}" }
                                     th { "{tr(\"status\")}" }
                                     th { "{tr(\"actions\")}" }
@@ -489,7 +443,7 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
                 },
                 div { class: "sale-facts",
                     div { span { "{tr(\"date_time\")}" } strong { dir: "ltr", "{format_datetime(detail.sale.created_at)}" } }
-                    div { span { "{tr(\"cashier\")}" } strong { "{detail.sale.cashier_name}" } }
+                    div { span { "{tr(\"user\")}" } strong { "{detail.sale.cashier_name}" } }
                     div { span { "{tr(\"payment_method\")}" } strong { "{payment_label(lang, detail.sale.payment_method)}" } }
                     div { span { "{tr(\"total\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(detail.sale.total_minor)}" } }
                     if let Some(deadline) = detail.sale.return_deadline_at {
@@ -610,39 +564,6 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
                     }
                 }
 
-                if needs_approval {
-                    div { class: "callout warning",
-                        strong { "{tr(\"manager_approval\")}" }
-                        p { class: "muted small", "{tr(\"manager_override_hint\")}" }
-                        if elig.is_late {
-                            span { class: "tag", "{tr(\"late\")}" }
-                        }
-                        if over_threshold {
-                            span { class: "tag", "{tr(\"threshold\")}" }
-                        }
-                        div { class: "return-form-grid",
-                            label { class: "field",
-                                span { "{tr(\"admin_username\")}" }
-                                input {
-                                    r#type: "text",
-                                    autocomplete: "off",
-                                    value: "{manager_username}",
-                                    oninput: move |event| manager_username.set(event.value()),
-                                }
-                            }
-                            label { class: "field",
-                                span { "{tr(\"admin_password\")}" }
-                                input {
-                                    r#type: "password",
-                                    autocomplete: "off",
-                                    value: "{manager_password}",
-                                    oninput: move |event| manager_password.set(event.value()),
-                                }
-                            }
-                        }
-                    }
-                }
-
                 div { class: "return-footer",
                     div { class: "return-total",
                         span { "{tr(\"refund_total\")}" }
@@ -678,7 +599,7 @@ fn ReturnWorkspace(admin_tools: bool, on_done: EventHandler<()>) -> Element {
 }
 
 #[component]
-fn ReturnsAdminList(refresh: Signal<u32>) -> Element {
+fn ReturnsList(refresh: Signal<u32>) -> Element {
     let state = use_context::<AppState>();
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
@@ -813,11 +734,10 @@ fn ReturnsAdminList(refresh: Signal<u32>) -> Element {
                                             th { "{tr(\"receipt_no\")}" }
                                             th { "{tr(\"original_receipt\")}" }
                                             th { "{tr(\"date_time\")}" }
-                                            th { "{tr(\"cashier\")}" }
+                                            th { "{tr(\"user\")}" }
                                             th { "{tr(\"reason\")}" }
                                             th { "{tr(\"refund_total\")}" }
                                             th { "{tr(\"payment_method\")}" }
-                                            th { "{tr(\"approval_reason\")}" }
                                             th { "{tr(\"actions\")}" }
                                         }
                                     }
@@ -837,16 +757,6 @@ fn ReturnsAdminList(refresh: Signal<u32>) -> Element {
                                                             Badge {
                                                                 label: payment_label(lang, item.payment_method),
                                                                 tone: Some(if item.payment_method == PaymentMethod::Cash { "success".to_string() } else { "info".to_string() }),
-                                                            }
-                                                        }
-                                                        td {
-                                                            if let Some(approved) = &item.approved_by_name {
-                                                                span { "{approved}" }
-                                                                if let Some(reason) = &item.approval_reason {
-                                                                    div { class: "muted small", "{reason}" }
-                                                                }
-                                                            } else {
-                                                                span { class: "muted", "—" }
                                                             }
                                                         }
                                                         td {
@@ -894,10 +804,7 @@ fn ReturnsAdminList(refresh: Signal<u32>) -> Element {
                 div { class: "receipt-detail-meta",
                     div { span { "{tr(\"return_details\")}" } strong { dir: "ltr", "{detail.ret.return_no}" } }
                     div { span { "{tr(\"original_receipt\")}" } strong { dir: "ltr", "{detail.ret.sale_receipt_no}" } }
-                    div { span { "{tr(\"cashier\")}" } strong { "{detail.ret.processed_by_name}" } }
-                    if let Some(approved) = &detail.ret.approved_by_name {
-                        div { span { "{tr(\"manager_approval\")}" } strong { "{approved}" } }
-                    }
+                    div { span { "{tr(\"user\")}" } strong { "{detail.ret.processed_by_name}" } }
                     div { span { "{tr(\"refund_total\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(detail.ret.total_minor)} {symbol}" } }
                 }
                 ReceiptView { data: ReceiptData::Refund(detail), print_area: true }

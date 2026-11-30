@@ -40,7 +40,9 @@ pub struct Cart {
 
 impl Cart {
     pub fn total_quantity(&self) -> i64 {
-        self.lines.iter().map(|l| l.quantity).sum()
+        self.lines
+            .iter()
+            .fold(0i64, |total, line| total.saturating_add(line.quantity))
     }
 
     pub fn find_mut(&mut self, product_id: i64) -> Option<&mut CartLine> {
@@ -49,7 +51,7 @@ impl Cart {
 
     pub fn add(&mut self, line: CartLine) {
         if let Some(existing) = self.find_mut(line.product_id) {
-            existing.quantity += line.quantity;
+            existing.quantity = existing.quantity.saturating_add(line.quantity);
         } else {
             self.lines.push(line);
         }
@@ -68,11 +70,8 @@ impl Cart {
     pub fn coalesce_duplicates(&mut self) {
         let mut merged: Vec<CartLine> = Vec::with_capacity(self.lines.len());
         for line in self.lines.drain(..) {
-            if let Some(existing) = merged
-                .iter_mut()
-                .find(|l| l.product_id == line.product_id)
-            {
-                existing.quantity += line.quantity;
+            if let Some(existing) = merged.iter_mut().find(|l| l.product_id == line.product_id) {
+                existing.quantity = existing.quantity.saturating_add(line.quantity);
             } else {
                 merged.push(line);
             }
@@ -103,6 +102,17 @@ pub struct Quote {
     pub discount_total_minor: i64,
     pub tax_total_minor: i64,
     pub total_minor: i64,
+    /// True when any intermediate total could not be represented as `i64`.
+    /// Checkout must reject the quote instead of committing saturated money.
+    pub has_overflow: bool,
+}
+
+impl Quote {
+    /// Merchandise total before product discounts, for display only.
+    pub fn gross_subtotal_minor(&self) -> i64 {
+        self.subtotal_minor
+            .saturating_add(self.discount_total_minor)
+    }
 }
 
 /// Price a cart authoritatively. All arithmetic is integer.
@@ -112,20 +122,46 @@ pub fn quote(cart: &Cart, tax: TaxConfig) -> Quote {
     let mut discount_total = 0i64;
     let mut tax_total = 0i64;
     let mut total = 0i64;
+    let mut has_overflow = false;
 
     for line in &cart.lines {
-        let base = line.unit_price_minor.saturating_mul(line.quantity);
+        let base = line
+            .unit_price_minor
+            .checked_mul(line.quantity)
+            .unwrap_or_else(|| {
+                has_overflow = true;
+                line.unit_price_minor.saturating_mul(line.quantity)
+            });
         let tax_amount = tax_for_line(base, tax.rate_bps, tax.inclusive, tax.enabled);
         let final_amount = if tax.enabled && !tax.inclusive {
-            base.saturating_add(tax_amount)
+            base.checked_add(tax_amount).unwrap_or_else(|| {
+                has_overflow = true;
+                base.saturating_add(tax_amount)
+            })
         } else {
             base
         };
-        let discount = (line.normal_price_minor - line.unit_price_minor).max(0) * line.quantity;
-        subtotal = subtotal.saturating_add(base);
-        discount_total = discount_total.saturating_add(discount);
-        tax_total = tax_total.saturating_add(tax_amount);
-        total = total.saturating_add(final_amount);
+        let discount_unit = (line.normal_price_minor - line.unit_price_minor).max(0);
+        let discount = discount_unit.checked_mul(line.quantity).unwrap_or_else(|| {
+            has_overflow = true;
+            discount_unit.saturating_mul(line.quantity)
+        });
+        subtotal = subtotal.checked_add(base).unwrap_or_else(|| {
+            has_overflow = true;
+            subtotal.saturating_add(base)
+        });
+        discount_total = discount_total.checked_add(discount).unwrap_or_else(|| {
+            has_overflow = true;
+            discount_total.saturating_add(discount)
+        });
+        tax_total = tax_total.checked_add(tax_amount).unwrap_or_else(|| {
+            has_overflow = true;
+            tax_total.saturating_add(tax_amount)
+        });
+        total = total.checked_add(final_amount).unwrap_or_else(|| {
+            has_overflow = true;
+            total.saturating_add(final_amount)
+        });
         lines.push(PricedLine {
             product_id: line.product_id,
             name: line.name.clone(),
@@ -133,7 +169,7 @@ pub fn quote(cart: &Cart, tax: TaxConfig) -> Quote {
             unit: line.unit.clone(),
             quantity: line.quantity,
             unit_price_minor: line.unit_price_minor,
-            discount_minor: discount.max(0),
+            discount_minor: discount,
             base_minor: base,
             tax_minor: tax_amount,
             final_amount_minor: final_amount,
@@ -147,6 +183,7 @@ pub fn quote(cart: &Cart, tax: TaxConfig) -> Quote {
         discount_total_minor: discount_total,
         tax_total_minor: tax_total,
         total_minor: total,
+        has_overflow,
     }
 }
 
@@ -223,6 +260,14 @@ pub struct Sale {
     pub created_at: i64,
 }
 
+impl Sale {
+    /// Merchandise total before product discounts, for display only.
+    pub fn gross_subtotal_minor(&self) -> i64 {
+        self.subtotal_minor
+            .saturating_add(self.discount_total_minor)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SaleItem {
     pub id: i64,
@@ -263,4 +308,62 @@ pub struct CheckoutRequest {
     pub cart: Cart,
     pub payment_method: PaymentMethod,
     pub cash_received_minor: Option<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discounted_display_subtotal_reconciles_to_total_for_both_tax_modes() {
+        let cart = Cart {
+            lines: vec![CartLine {
+                product_id: 1,
+                name: "Discounted".to_string(),
+                sku: "P000001".to_string(),
+                unit: "piece".to_string(),
+                normal_price_minor: 10_000,
+                unit_price_minor: 8_000,
+                quantity: 1,
+                cost_minor: 4_000,
+                stock_available: 10,
+                is_active: true,
+            }],
+        };
+        for inclusive in [true, false] {
+            let priced = quote(
+                &cart,
+                TaxConfig {
+                    enabled: true,
+                    rate_bps: 1400,
+                    inclusive,
+                },
+            );
+            assert_eq!(priced.subtotal_minor, 8_000);
+            assert_eq!(priced.discount_total_minor, 2_000);
+            assert_eq!(priced.gross_subtotal_minor(), 10_000);
+            let displayed_total = priced.gross_subtotal_minor() - priced.discount_total_minor
+                + if inclusive { 0 } else { priced.tax_total_minor };
+            assert_eq!(displayed_total, priced.total_minor);
+        }
+    }
+
+    #[test]
+    fn unrepresentable_totals_are_flagged_for_checkout_rejection() {
+        let cart = Cart {
+            lines: vec![CartLine {
+                product_id: 1,
+                name: "Huge".to_string(),
+                sku: "P000001".to_string(),
+                unit: "piece".to_string(),
+                normal_price_minor: i64::MAX,
+                unit_price_minor: i64::MAX,
+                quantity: 2,
+                cost_minor: 0,
+                stock_available: 2,
+                is_active: true,
+            }],
+        };
+        assert!(quote(&cart, TaxConfig::default()).has_overflow);
+    }
 }

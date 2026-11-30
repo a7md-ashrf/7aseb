@@ -80,7 +80,9 @@ pub fn write_movement(
         .optional()
         .map_err(AppError::from)?
         .ok_or_else(|| AppError::new("error.product_missing"))?;
-    let new_balance = current.saturating_add(delta);
+    let new_balance = current
+        .checked_add(delta)
+        .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
     if new_balance < 0 {
         return Err(AppError::new("error.insufficient_stock"));
     }

@@ -14,7 +14,7 @@ pub fn adjust(
     reason: &str,
     movement_type: MovementType,
 ) -> AppResult<Product> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let reason = reason.trim();
     if reason.is_empty() {
         return Err(AppError::new("error.reason_required"));
@@ -72,7 +72,7 @@ pub fn set_stock(
     reason: &str,
     stocktake: bool,
 ) -> AppResult<Product> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     if new_stock < 0 {
         return Err(AppError::new("error.negative_value"));
     }
@@ -146,13 +146,13 @@ pub fn history_for_product(
     product_id: i64,
     limit: i64,
 ) -> AppResult<Vec<StockMovement>> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     stock::list_for_product(&conn, product_id, limit)
 }
 
 pub fn reconciliation(actor: &Actor, db: &Db) -> AppResult<Vec<stock::LedgerMismatch>> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     let mismatches = stock::ledger_mismatches(&conn)?;
     let now = now_ms();
@@ -176,7 +176,7 @@ pub fn reconciliation(actor: &Actor, db: &Db) -> AppResult<Vec<stock::LedgerMism
 }
 
 pub fn repair_reconciliation(actor: &Actor, db: &Db) -> AppResult<usize> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
         let mismatches = stock::ledger_mismatches(tx)?;

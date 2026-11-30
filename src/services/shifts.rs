@@ -32,14 +32,11 @@ pub fn summaries(
     user_id: Option<i64>,
     limit: i64,
 ) -> AppResult<Vec<ShiftSummary>> {
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    let list = if actor.role.is_admin() {
-        match user_id {
-            Some(id) => shifts::list_for_user(&conn, id, limit)?,
-            None => shifts::list_all(&conn, limit)?,
-        }
-    } else {
-        shifts::list_for_user(&conn, actor.user_id, limit)?
+    let list = match user_id {
+        Some(id) => shifts::list_for_user(&conn, id, limit)?,
+        None => shifts::list_all(&conn, limit)?,
     };
     list.into_iter()
         .map(|shift| shifts::summary(&conn, shift))
@@ -48,12 +45,10 @@ pub fn summaries(
 
 /// Preview the expected cash for the currently open shift.
 pub fn current_summary(db: &Db, actor: &Actor) -> AppResult<Option<ShiftSummary>> {
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     let Some(shift) = shifts::current_open(&conn)? else {
         return Ok(None);
     };
-    if !actor.role.is_admin() && shift.user_id != actor.user_id {
-        return Err(AppError::new("error.forbidden"));
-    }
     Ok(Some(shifts::summary(&conn, shift)?))
 }

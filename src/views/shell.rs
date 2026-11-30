@@ -1,8 +1,8 @@
 use dioxus::prelude::*;
 
 use crate::app::AppState;
-use crate::components::nav::{CashierTopBar, Sidebar};
-use crate::components::ui::{LanguageToggle, MoneyText};
+use crate::components::nav::Sidebar;
+use crate::components::ui::{LanguageToggle, Modal, MoneyText};
 use crate::routes::Route;
 use crate::services::services;
 use crate::views::auth::{ChangePasswordForm, LoginForm, SetupForm};
@@ -47,11 +47,7 @@ fn BrandMark(size: u32, #[props(default)] class: String) -> Element {
 
 /// Shared card used by the 403 and 404 pages.
 #[component]
-fn EmptyState(
-    icon: &'static str,
-    title_key: &'static str,
-    hint_key: &'static str,
-) -> Element {
+fn EmptyState(icon: &'static str, title_key: &'static str, hint_key: &'static str) -> Element {
     let tr = use_tr();
     let navigator = use_navigator();
     rsx! {
@@ -126,13 +122,89 @@ pub fn AuthSplit(title_key: &'static str, children: Element) -> Element {
 }
 
 #[component]
-pub fn AuthLayout() -> Element {
-    let route = use_route::<Route>();
-    let title_key = if matches!(route, Route::Login {}) {
-        "login_title"
+pub fn RestartGate(children: Element) -> Element {
+    let state = use_context::<AppState>();
+    if *state.restart_required.read() {
+        rsx! { RestartRequired {} }
     } else {
-        "setup_title"
-    };
+        children
+    }
+}
+
+#[component]
+pub fn RestartRequired() -> Element {
+    let tr = use_tr();
+    rsx! {
+        div { "data-testid": "restart-required",
+            Modal {
+                title: tr("restore_done"),
+                // The restored DB may predate the current schema. Keep this
+                // above every route and make process restart the only exit.
+                on_close: move |_| -> () { std::process::exit(0) },
+                footer: rsx! {
+                    button {
+                        class: "btn btn-primary",
+                        r#type: "button",
+                        onclick: move |_| -> () { std::process::exit(0) },
+                        "{tr(\"restart_now\")}"
+                    }
+                },
+                p { "{tr(\"restore_requires_restart\")}" }
+            }
+        }
+    }
+}
+
+pub(crate) fn auth_route_target(
+    route: &Route,
+    has_users: bool,
+    has_session: bool,
+    has_pending_user: bool,
+) -> Option<Route> {
+    if has_pending_user {
+        return (!matches!(route, Route::ChangePassword {})).then_some(Route::ChangePassword {});
+    }
+    if has_session {
+        return Some(Route::Dashboard {});
+    }
+    if !has_users {
+        return (!matches!(route, Route::Setup {})).then_some(Route::Setup {});
+    }
+    match route {
+        Route::Setup {} | Route::ChangePassword {} => Some(Route::Login {}),
+        _ => None,
+    }
+}
+
+#[component]
+pub fn AuthLayout() -> Element {
+    let state = use_context::<AppState>();
+    let navigator = use_navigator();
+    let route = use_route::<Route>();
+    let target = auth_route_target(
+        &route,
+        *state.has_users.read(),
+        state.session.read().is_some(),
+        state.pending_user.read().is_some(),
+    );
+    let effect_target = target.clone();
+    use_effect(move || {
+        if let Some(target) = effect_target.clone() {
+            navigator.replace(target);
+        }
+    });
+
+    let title_key =
+        if state.pending_user.read().is_some() || matches!(route, Route::ChangePassword {}) {
+            "change_password_title"
+        } else if matches!(route, Route::Login {} | Route::Forgot {}) {
+            "login_title"
+        } else {
+            "setup_title"
+        };
+    if target.is_some() {
+        return rsx! { AuthSplit { title_key, div { class: "auth-card" } } };
+    }
     rsx! {
         AuthSplit { title_key, Outlet::<Route> {} }
     }
@@ -187,7 +259,6 @@ pub fn AppLayout() -> Element {
             AuthSplit { title_key: "change_password_title", ChangePasswordForm {} }
         },
         Stage::Ready => {
-            let is_admin = state.is_admin();
             let locked = *state.locked.read();
             rsx! {
                 // `inert` makes everything behind the lock screen unfocusable
@@ -196,16 +267,9 @@ pub fn AppLayout() -> Element {
                     class: "app-frame",
                     "data-testid": "app-frame",
                     "inert": if locked { "true" },
-                    if is_admin {
-                        Sidebar {}
-                        div { class: "app-main",
-                            main { class: "page", Outlet::<Route> {} }
-                        }
-                    } else {
-                        div { class: "cashier-frame",
-                            CashierTopBar {}
-                            main { class: "page cashier-page", Outlet::<Route> {} }
-                        }
+                    Sidebar {}
+                    div { class: "app-main",
+                        main { class: "page", Outlet::<Route> {} }
                     }
                 }
                 if locked {
@@ -247,13 +311,8 @@ pub fn LockOverlay() -> Element {
         spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
                 let services = services();
-                crate::services::auth::unlock(
-                    &services.db,
-                    services.hasher.as_ref(),
-                    &user,
-                    &value,
-                )
-                .map_err(|failure| failure.key.to_string())
+                crate::services::auth::unlock(&services.db, services.hasher.as_ref(), &user, &value)
+                    .map_err(|failure| failure.key.to_string())
             })
             .await;
             match result {
@@ -322,17 +381,6 @@ pub fn LockOverlay() -> Element {
 // ---------------------------------------------------------------------------
 // Error pages
 // ---------------------------------------------------------------------------
-
-#[component]
-pub fn ForbiddenPage() -> Element {
-    rsx! {
-        EmptyState {
-            icon: "🔒",
-            title_key: "forbidden_title",
-            hint_key: "forbidden_hint",
-        }
-    }
-}
 
 #[component]
 pub fn NotFoundPage() -> Element {

@@ -1,4 +1,4 @@
-.PHONY: run web mobile build release bundle check fmt clippy clean install help
+.PHONY: desktop web mobile build release bundle check fmt fmt-check test clippy verify clean install help
 
 .DEFAULT_GOAL := help
 
@@ -6,10 +6,7 @@ help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-10s %s\n", $$1, $$2}'
 
 install: ## Install the Dioxus CLI
-	cargo install dioxus-cli
-
-clean:
-	rm -rf target
+	cargo install dioxus-cli --locked
 
 desktop: ## Run the desktop app with hot reload
 	dx serve --platform desktop
@@ -29,15 +26,23 @@ release: ## Optimized build (desktop)
 bundle: ## Package the app for distribution
 	dx bundle --release --platform desktop
 
-check: ## Type-check without building
-	cargo check
+check: ## Type-check all targets
+	cargo check --all-targets
 
 fmt: ## Format Rust code and rsx! blocks
 	cargo fmt
 	dx fmt
 
-clippy: ## Lint
-	cargo clippy -- -D warnings
+fmt-check: ## Check Rust formatting without changing files
+	cargo fmt --all -- --check
+
+test: ## Run all tests
+	cargo test --all-targets
+
+clippy: ## Lint all targets with warnings denied
+	cargo clippy -q --all-targets -- -D warnings
+
+verify: fmt-check clippy test ## Run the complete stable-state quality gate
 
 clean: ## Remove build artifacts
 	cargo clean

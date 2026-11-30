@@ -27,7 +27,7 @@ pub struct DashboardStats {
 }
 
 pub fn dashboard(actor: &Actor, db: &Db) -> AppResult<DashboardStats> {
-    actor.require_admin()?;
+    crate::services::users::require_active_user(db, actor)?;
     let now = now_ms();
     let (from, to) = day_range_utc(now);
     let conn = db.lock()?;
@@ -68,18 +68,14 @@ pub struct SalesReportFilter {
 }
 
 pub fn sales_report(actor: &Actor, db: &Db, filter: SalesReportFilter) -> AppResult<Vec<Sale>> {
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    let cashier_id = if actor.role.is_admin() {
-        filter.cashier_id
-    } else {
-        Some(actor.user_id)
-    };
     sales_repo::list(
         &conn,
         &SaleFilter {
             from: filter.from,
             to: filter.to,
-            cashier_id,
+            cashier_id: filter.cashier_id,
             shift_id: filter.shift_id,
             payment: filter.payment,
             status: filter.status,
@@ -90,11 +86,8 @@ pub fn sales_report(actor: &Actor, db: &Db, filter: SalesReportFilter) -> AppRes
 }
 
 pub fn returns_report(actor: &Actor, db: &Db, filter: ReturnFilter) -> AppResult<Vec<Return>> {
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    let mut filter = filter;
-    if !actor.role.is_admin() {
-        filter.cashier_id = Some(actor.user_id);
-    }
     returns_repo::list(&conn, &filter)
 }
 
@@ -116,7 +109,7 @@ pub struct InventoryReport {
 }
 
 pub fn inventory_report(actor: &Actor, db: &Db) -> AppResult<InventoryReport> {
-    actor.require_admin()?;
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     let (cost_value_minor, retail_value_minor, total_units) = products::valuation(&conn)?;
     Ok(InventoryReport {
@@ -128,13 +121,13 @@ pub fn inventory_report(actor: &Actor, db: &Db) -> AppResult<InventoryReport> {
 }
 
 pub fn profit(actor: &Actor, db: &Db, from: i64, to: i64) -> AppResult<i64> {
-    actor.require_admin()?;
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     sales_repo::profit_range(&conn, from, to)
 }
 
 pub fn movements(actor: &Actor, db: &Db, limit: i64) -> AppResult<Vec<StockMovement>> {
-    actor.require_admin()?;
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     stock_repo::list_recent(&conn, limit)
 }
@@ -144,7 +137,7 @@ pub fn audit_events(
     db: &Db,
     filter: audit::AuditFilter,
 ) -> AppResult<Vec<audit::AuditEvent>> {
-    actor.require_admin()?;
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     audit::list(&conn, &filter)
 }
@@ -155,13 +148,13 @@ pub fn auth_events(
     username: Option<&str>,
     limit: i64,
 ) -> AppResult<Vec<crate::data::audit::AuthEventRow>> {
-    actor.require_admin()?;
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     audit::list_auth_events(&conn, username, limit)
 }
 
 pub fn users_for_filter(actor: &Actor, db: &Db) -> AppResult<Vec<User>> {
-    actor.require_admin()?;
+    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     users::list(&conn)
 }
@@ -171,10 +164,19 @@ pub fn users_for_filter(actor: &Actor, db: &Db) -> AppResult<Vec<User>> {
 // ---------------------------------------------------------------------------
 
 fn csv_escape(value: &str) -> String {
+    // Prevent user-controlled text from becoming a spreadsheet formula.
+    let value = if matches!(
+        value.chars().next(),
+        Some('=' | '+' | '-' | '@' | '\t' | '\r')
+    ) {
+        format!("'{value}")
+    } else {
+        value.to_string()
+    };
     if value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r') {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
-        value.to_string()
+        value
     }
 }
 
@@ -194,7 +196,7 @@ pub fn sales_csv(sales: &[Sale]) -> String {
     let mut rows = vec![csv_row(&[
         "رقم الفاتورة".into(),
         "التاريخ".into(),
-        "الكاشير".into(),
+        "المستخدم".into(),
         "الإجمالي قبل الضريبة".into(),
         "الخصم".into(),
         "الضريبة".into(),
@@ -223,8 +225,7 @@ pub fn returns_csv(returns: &[Return]) -> String {
         "رقم المرتجع".into(),
         "الفاتورة الأصلية".into(),
         "التاريخ".into(),
-        "الكاشير".into(),
-        "الموافق".into(),
+        "المستخدم".into(),
         "المبلغ".into(),
         "طريقة الاسترداد".into(),
         "السبب".into(),
@@ -235,7 +236,6 @@ pub fn returns_csv(returns: &[Return]) -> String {
             ret.sale_receipt_no.clone(),
             format_datetime(ret.created_at),
             ret.processed_by_name.clone(),
-            ret.approved_by_name.clone().unwrap_or_default(),
             crate::domain::money::format_minor(ret.total_minor),
             ret.payment_method.as_str().to_string(),
             ret.reason.clone(),
@@ -337,5 +337,7 @@ mod tests {
         assert_eq!(csv_escape("hello"), "hello");
         assert_eq!(csv_escape("hello,world"), "\"hello,world\"");
         assert_eq!(csv_escape("a\"b"), "\"a\"\"b\"");
+        assert_eq!(csv_escape("=1+1"), "'=1+1");
+        assert_eq!(csv_escape("-2.50"), "'-2.50");
     }
 }

@@ -41,20 +41,13 @@ pub struct ReturnDetail {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReturnRequest {
     pub sale_id: i64,
-    /// Receipt number used to look up the sale. Required for cashier returns.
+    /// Receipt number used to look up the sale.
     pub receipt_no: Option<String>,
     /// (sale_item_id, quantity)
     pub items: Vec<(i64, i64)>,
     pub reason: String,
     pub note: Option<String>,
     pub receiptless: bool,
-    pub approval: Option<ManagerCredentials>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ManagerCredentials {
-    pub username: String,
-    pub password: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,8 +57,6 @@ pub struct ReturnEligibility {
     pub deadline_at: Option<i64>,
     pub is_late: bool,
     pub is_receiptless: bool,
-    pub requires_approval: bool,
-    pub approval_reason: Option<String>,
     pub lines: Vec<ReturnableLine>,
 }
 

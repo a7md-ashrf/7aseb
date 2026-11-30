@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::domain::errors::AppError;
+use crate::domain::errors::{AppError, AppResult};
 use crate::domain::sale::Cart;
 use crate::domain::settings::Settings;
 use crate::domain::shift::END_REASON_LOGOUT;
@@ -31,6 +31,7 @@ pub struct AppState {
     pub session: Signal<Option<Session>>,
     pub pending_user: Signal<Option<User>>,
     pub locked: Signal<bool>,
+    pub restart_required: Signal<bool>,
     pub toast: Signal<Option<Toast>>,
     pub last_activity: Signal<i64>,
     pub cart: Signal<Cart>,
@@ -48,6 +49,7 @@ impl AppState {
             session: Signal::new(None),
             pending_user: Signal::new(None),
             locked: Signal::new(false),
+            restart_required: Signal::new(false),
             toast: Signal::new(None),
             last_activity: Signal::new(now_ms()),
             cart: Signal::new(Cart::default()),
@@ -67,6 +69,7 @@ impl AppState {
             session: Signal::new(None),
             pending_user: Signal::new(None),
             locked: Signal::new(false),
+            restart_required: Signal::new(false),
             toast: Signal::new(None),
             last_activity: Signal::new(now_ms()),
             cart: Signal::new(Cart::default()),
@@ -90,18 +93,9 @@ impl AppState {
         self.session.read().as_ref().map(|session| {
             Actor::new(
                 session.user.id,
-                session.user.role,
                 session.shift.as_ref().map(|shift| shift.id),
             )
         })
-    }
-
-    pub fn is_admin(&self) -> bool {
-        self.session
-            .read()
-            .as_ref()
-            .map(|s| s.user.role.is_admin())
-            .unwrap_or(false)
     }
 
     pub fn touch(&mut self) {
@@ -169,20 +163,21 @@ impl AppState {
         }
     }
 
-    pub fn sign_out(&mut self) {
+    pub fn sign_out(&mut self) -> AppResult<()> {
         let session = self.session.read().clone();
         if let Some(session) = session {
             if let Some(shift) = &session.shift {
-                let _ = auth::close_current_shift(
+                auth::close_current_shift(
                     &services().db,
                     &session.user,
                     shift.id,
                     None,
                     None,
                     END_REASON_LOGOUT,
-                );
+                )?;
             }
         }
         self.clear_session();
+        Ok(())
     }
 }

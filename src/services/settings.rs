@@ -51,7 +51,7 @@ pub fn validate(settings: &Settings) -> AppResult<()> {
 }
 
 pub fn update(actor: &Actor, db: &Db, new_settings: &Settings) -> AppResult<Settings> {
-    crate::services::users::require_admin(db, actor)?;
+    crate::services::users::require_active_user(db, actor)?;
     validate(new_settings)?;
     let now = now_ms();
     db.txn(|tx| {
@@ -85,6 +85,9 @@ pub fn set_language(db: &Db, actor: Option<&Actor>, language: &str) -> AppResult
     }
     let now = now_ms();
     db.txn(|tx| {
+        if let Some(actor) = actor {
+            crate::data::users::verify_actor(tx, actor)?;
+        }
         let old = tx
             .query_row(
                 "SELECT value FROM settings WHERE key = 'language'",

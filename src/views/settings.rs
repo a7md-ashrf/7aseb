@@ -12,17 +12,12 @@ struct Draft {
     store_address: String,
     store_phone: String,
     tax_number: String,
-    language: String,
     receipt_prefix: String,
     receipt_width: String,
     receipt_header: String,
     receipt_footer: String,
     receipt_print_automatically: bool,
     return_window_days: String,
-    require_receipt: bool,
-    allow_cashier_returns: bool,
-    refund_threshold: String,
-    manager_override: bool,
     return_policy_text: String,
     auto_lock_minutes: String,
     tax_enabled: bool,
@@ -41,19 +36,12 @@ impl Draft {
             store_address: settings.store_address.clone(),
             store_phone: settings.store_phone.clone(),
             tax_number: settings.tax_number.clone(),
-            language: settings.language.clone(),
             receipt_prefix: settings.receipt_prefix.clone(),
             receipt_width: settings.receipt_width_mm.to_string(),
             receipt_header: settings.receipt_header.clone(),
             receipt_footer: settings.receipt_footer.clone(),
             receipt_print_automatically: settings.receipt_print_automatically,
             return_window_days: settings.return_window_days.to_string(),
-            require_receipt: settings.require_receipt_for_cashier_return,
-            allow_cashier_returns: settings.allow_cashier_returns,
-            refund_threshold: crate::domain::money::format_minor(
-                settings.refund_admin_threshold_minor,
-            ),
-            manager_override: settings.manager_override_enabled,
             return_policy_text: settings.return_policy_text.clone(),
             auto_lock_minutes: settings.auto_lock_minutes.to_string(),
             tax_enabled: settings.tax_enabled,
@@ -80,17 +68,12 @@ impl Draft {
         next.store_address = self.store_address.trim().to_string();
         next.store_phone = self.store_phone.trim().to_string();
         next.tax_number = self.tax_number.trim().to_string();
-        next.language = self.language.clone();
         next.receipt_prefix = self.receipt_prefix.trim().to_string();
         next.receipt_width_mm = int(&self.receipt_width, "error.receipt_width")?;
         next.receipt_header = self.receipt_header.trim().to_string();
         next.receipt_footer = self.receipt_footer.trim().to_string();
         next.receipt_print_automatically = self.receipt_print_automatically;
         next.return_window_days = int(&self.return_window_days, "error.return_window")?;
-        next.require_receipt_for_cashier_return = self.require_receipt;
-        next.allow_cashier_returns = self.allow_cashier_returns;
-        next.refund_admin_threshold_minor = amount(&self.refund_threshold)?;
-        next.manager_override_enabled = self.manager_override;
         next.return_policy_text = self.return_policy_text.trim().to_string();
         next.auto_lock_minutes = int(&self.auto_lock_minutes, "error.auto_lock")?;
         next.tax_enabled = self.tax_enabled;
@@ -195,8 +178,10 @@ pub fn SettingsPage() -> Element {
                         label { class: "field",
                             span { "{tr(\"language\")}" }
                             select {
-                                value: "{draft.read().language}",
-                                onchange: move |event| draft.with_mut(|draft| draft.language = event.value()),
+                                value: "{lang.code()}",
+                                onchange: move |event| {
+                                    state.set_language(Language::from_code(&event.value()));
+                                },
                                 option { value: "ar", "العربية" }
                                 option { value: "en", "English" }
                             }
@@ -265,41 +250,6 @@ pub fn SettingsPage() -> Element {
                                 value: "{draft.read().return_window_days}",
                                 oninput: move |event| draft.with_mut(|draft| draft.return_window_days = event.value()),
                             }
-                        }
-                        label { class: "field",
-                            span { "{tr(\"refund_threshold\")}" }
-                            input {
-                                r#type: "text",
-                                inputmode: "decimal",
-                                dir: "ltr",
-                                value: "{draft.read().refund_threshold}",
-                                oninput: move |event| draft.with_mut(|draft| draft.refund_threshold = event.value()),
-                            }
-                            span { class: "hint", "{tr(\"refund_threshold_hint\")}" }
-                        }
-                        label { class: "check-row",
-                            input {
-                                r#type: "checkbox",
-                                checked: draft.read().require_receipt,
-                                onchange: move |event| draft.with_mut(|draft| draft.require_receipt = event.checked()),
-                            }
-                            span { "{tr(\"require_receipt\")}" }
-                        }
-                        label { class: "check-row",
-                            input {
-                                r#type: "checkbox",
-                                checked: draft.read().allow_cashier_returns,
-                                onchange: move |event| draft.with_mut(|draft| draft.allow_cashier_returns = event.checked()),
-                            }
-                            span { "{tr(\"allow_cashier_returns\")}" }
-                        }
-                        label { class: "check-row",
-                            input {
-                                r#type: "checkbox",
-                                checked: draft.read().manager_override,
-                                onchange: move |event| draft.with_mut(|draft| draft.manager_override = event.checked()),
-                            }
-                            span { "{tr(\"manager_override\")}" }
                         }
                         label { class: "field span-2",
                             span { "{tr(\"return_policy\")}" }
@@ -421,5 +371,22 @@ pub fn SettingsPage() -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_draft_does_not_revert_external_language_change() {
+        let mut current = Settings {
+            language: "ar".to_string(),
+            ..Settings::default()
+        };
+        let draft = Draft::from_settings(&current);
+        current.language = "en".to_string();
+        let saved = draft.apply(&current).unwrap();
+        assert_eq!(saved.language, "en");
     }
 }

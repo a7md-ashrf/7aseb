@@ -196,7 +196,7 @@ pub fn ReportsPage() -> Element {
                         }
                     }
                     label { class: "field",
-                        span { "{tr(\"filter_cashier\")}" }
+                        span { "{tr(\"user\")}" }
                         select {
                             value: cashier_filter.read().as_ref().map(|id| id.to_string()).unwrap_or_default(),
                             onchange: move |event| cashier_filter.set(event.value().parse::<i64>().ok()),
@@ -283,7 +283,7 @@ pub fn ReportsPage() -> Element {
                                         tr {
                                             th { "{tr(\"receipt_no\")}" }
                                             th { "{tr(\"date_time\")}" }
-                                            th { "{tr(\"cashier\")}" }
+                                            th { "{tr(\"user\")}" }
                                             th { "{tr(\"payment_method\")}" }
                                             th { "{tr(\"total\")}" }
                                             th { "{tr(\"status\")}" }
@@ -341,9 +341,8 @@ pub fn ReportsPage() -> Element {
                                             th { "{tr(\"receipt_no\")}" }
                                             th { "{tr(\"original_receipt\")}" }
                                             th { "{tr(\"date_time\")}" }
-                                            th { "{tr(\"cashier\")}" }
+                                            th { "{tr(\"user\")}" }
                                             th { "{tr(\"refund_total\")}" }
-                                            th { "{tr(\"approval_reason\")}" }
                                         }
                                     }
                                     tbody {
@@ -354,13 +353,6 @@ pub fn ReportsPage() -> Element {
                                                 td { dir: "ltr", "{format_datetime(ret.created_at)}" }
                                                 td { "{ret.processed_by_name}" }
                                                 td { dir: "ltr", "{crate::domain::money::format_minor(ret.total_minor)}" }
-                                                td {
-                                                    if let Some(reason) = &ret.approval_reason {
-                                                        span { "{reason}" }
-                                                    } else {
-                                                        span { class: "muted", "—" }
-                                                    }
-                                                }
                                             }
                                         }
                                     }
@@ -396,7 +388,7 @@ pub fn ReportsPage() -> Element {
                                 table { class: "data-table compact",
                                     thead {
                                         tr {
-                                            th { "{tr(\"cashier\")}" }
+                                            th { "{tr(\"user\")}" }
                                             th { "{tr(\"started\")}" }
                                             th { "{tr(\"ended\")}" }
                                             th { "{tr(\"sales_count\")}" }

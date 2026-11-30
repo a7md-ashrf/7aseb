@@ -201,6 +201,33 @@ fn table_exists(conn: &Connection, table: &str) -> AppResult<bool> {
     Ok(count > 0)
 }
 
+fn applied_schema_versions(conn: &Connection) -> AppResult<HashSet<String>> {
+    let mut stmt = conn
+        .prepare("SELECT version FROM schema_migrations")
+        .map_err(AppError::from)?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(AppError::from)?;
+    let mut applied = HashSet::new();
+    for row in rows {
+        applied.insert(row.map_err(AppError::from)?);
+    }
+    Ok(applied)
+}
+
+fn ensure_supported_schema_versions(applied: &HashSet<String>) -> AppResult<()> {
+    if let Some(unknown) = applied
+        .iter()
+        .find(|version| !MIGRATIONS.iter().any(|(known, _)| known == version))
+    {
+        return Err(err_detail(
+            "error.schema_unsupported",
+            format!("unsupported schema migration {unknown}"),
+        ));
+    }
+    Ok(())
+}
+
 fn pending_migrations(conn: &Connection) -> AppResult<Vec<&'static str>> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -209,16 +236,8 @@ fn pending_migrations(conn: &Connection) -> AppResult<Vec<&'static str>> {
         );",
     )
     .map_err(AppError::from)?;
-    let mut applied = HashSet::new();
-    let mut stmt = conn
-        .prepare("SELECT version FROM schema_migrations")
-        .map_err(AppError::from)?;
-    let rows = stmt
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(AppError::from)?;
-    for row in rows {
-        applied.insert(row.map_err(AppError::from)?);
-    }
+    let applied = applied_schema_versions(conn)?;
+    ensure_supported_schema_versions(&applied)?;
     Ok(MIGRATIONS
         .iter()
         .filter(|(version, _)| !applied.contains(*version))
@@ -235,18 +254,8 @@ fn migrate(conn: &Connection) -> AppResult<()> {
     )
     .map_err(AppError::from)?;
 
-    let mut applied = HashSet::new();
-    {
-        let mut stmt = conn
-            .prepare("SELECT version FROM schema_migrations")
-            .map_err(AppError::from)?;
-        let rows = stmt
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(AppError::from)?;
-        for row in rows {
-            applied.insert(row.map_err(AppError::from)?);
-        }
-    }
+    let applied = applied_schema_versions(conn)?;
+    ensure_supported_schema_versions(&applied)?;
 
     for (version, sql) in MIGRATIONS {
         if applied.contains(*version) {
@@ -321,10 +330,24 @@ pub fn validate_backup_file(path: &Path) -> AppResult<()> {
     }
     for table in [
         "users",
+        "admin_recovery_codes",
+        "shifts",
+        "auth_events",
+        "categories",
         "products",
+        "product_images",
         "sales",
+        "sale_items",
+        "returns",
+        "return_items",
+        "stock_movements",
         "settings",
+        "audit_events",
+        "receipt_counters",
+        "app_meta",
+        "login_throttle",
         "schema_migrations",
+        "product_fts",
     ] {
         if !table_exists(&conn, table)? {
             return Err(err_detail(
@@ -333,6 +356,7 @@ pub fn validate_backup_file(path: &Path) -> AppResult<()> {
             ));
         }
     }
+    ensure_supported_schema_versions(&applied_schema_versions(&conn)?)?;
     Ok(())
 }
 
@@ -378,6 +402,48 @@ mod tests {
             )
             .unwrap();
         assert_eq!(fts, 1);
+    }
+
+    #[test]
+    fn backup_and_startup_reject_unknown_schema_and_validate_all_core_tables() {
+        let db = test_db();
+        let dir = PathBuf::from("target");
+        let path = dir.join(format!("schema-validation-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        db.backup_to(&path).unwrap();
+        validate_backup_file(&path).unwrap();
+
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES ('9999_future', 1)",
+                [],
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            validate_backup_file(&path).unwrap_err().key,
+            "error.schema_unsupported"
+        );
+        assert_eq!(
+            Db::open(&path, &dir).unwrap_err().key,
+            "error.schema_unsupported"
+        );
+
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "DELETE FROM schema_migrations WHERE version = '9999_future'",
+                [],
+            )
+            .unwrap();
+            conn.execute("DROP TABLE product_fts", []).unwrap();
+        }
+        assert_eq!(
+            validate_backup_file(&path).unwrap_err().key,
+            "error.backup_invalid"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

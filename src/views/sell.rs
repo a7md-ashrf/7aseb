@@ -521,7 +521,7 @@ pub fn SellPage() -> Element {
                 div { class: "cart-summary",
                     div { class: "summary-row",
                         span { "{tr(\"subtotal\")}" }
-                        MoneyText { minor: priced.subtotal_minor, symbol: symbol.clone() }
+                        MoneyText { minor: priced.gross_subtotal_minor(), symbol: symbol.clone() }
                     }
                     if priced.discount_total_minor > 0 {
                         div { class: "summary-row muted",
