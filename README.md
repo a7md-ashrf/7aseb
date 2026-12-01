@@ -36,6 +36,8 @@ make desktop       # development with hot reload
 make verify        # formatting, all-target clippy, and all tests
 make release       # optimized desktop build
 make bundle        # distributable desktop package
+make reset-db       # delete the local database and sidecars; recreated on next launch
+make reset-backups  # remove backup files, safety copies, pre-migration backups, restore markers
 ```
 
 The equivalent individual checks are:
