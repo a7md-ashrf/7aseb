@@ -12,7 +12,6 @@ use crate::services::{services, users};
 enum UserAction {
     ToggleActive,
     ResetPassword,
-    ForceLogout,
 }
 
 impl UserAction {
@@ -21,13 +20,11 @@ impl UserAction {
             UserAction::ToggleActive if target_is_active => crate::i18n::t(lang, "deactivate"),
             UserAction::ToggleActive => crate::i18n::t(lang, "activate"),
             UserAction::ResetPassword => crate::i18n::t(lang, "reset_user_password"),
-            UserAction::ForceLogout => crate::i18n::t(lang, "force_logout"),
         }
     }
 
     fn danger(self, target_is_active: bool) -> bool {
-        matches!(self, UserAction::ForceLogout)
-            || matches!(self, UserAction::ToggleActive) && target_is_active
+        matches!(self, UserAction::ToggleActive) && target_is_active
     }
 }
 
@@ -77,28 +74,40 @@ pub fn UsersPage() -> Element {
         busy.set(true);
         let username_value = new_username.read().clone();
         let name_value = new_name.read().clone();
-        match users::create(
-            &actor,
-            &services().db,
-            services().hasher.as_ref(),
-            &username_value,
-            &name_value,
-        ) {
-            Ok((user, temporary)) => {
-                busy.set(false);
-                show_new.set(false);
-                new_username.set(String::new());
-                new_name.set(String::new());
-                modal_error.set(None);
-                temp_password.set(Some((user.username, temporary)));
-                state.ok("user_created");
-                list.restart();
+        // AUD-11: Argon2id `hash` off the UI thread.
+        spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let services = services();
+                users::create(
+                    &actor,
+                    &services.db,
+                    services.hasher.as_ref(),
+                    &username_value,
+                    &name_value,
+                )
+            })
+            .await;
+            match result {
+                Ok(Ok((user, temporary))) => {
+                    busy.set(false);
+                    show_new.set(false);
+                    new_username.set(String::new());
+                    new_name.set(String::new());
+                    modal_error.set(None);
+                    temp_password.set(Some((user.username, temporary)));
+                    state.ok("user_created");
+                    list.restart();
+                }
+                Ok(Err(failure)) => {
+                    busy.set(false);
+                    modal_error.set(Some(tr(&failure.key).to_string()));
+                }
+                Err(_) => {
+                    busy.set(false);
+                    modal_error.set(Some(tr("unexpected_error").to_string()));
+                }
             }
-            Err(failure) => {
-                busy.set(false);
-                modal_error.set(Some(tr(&failure.key).to_string()));
-            }
-        }
+        });
     };
 
     let mut run_action = move || {
@@ -131,40 +140,37 @@ pub fn UsersPage() -> Element {
                 }
             }
             UserAction::ResetPassword => {
-                match users::reset_password(
-                    &actor,
-                    &services().db,
-                    services().hasher.as_ref(),
-                    target.id,
-                ) {
-                    Ok(password) => {
-                        action_target.set(None);
-                        temp_password.set(Some((target.username.clone(), password)));
-                        state.ok("password_reset_done");
-                        list.restart();
-                    }
-                    Err(failure) => {
-                        action_target.set(None);
-                        error.set(Some(tr(&failure.key).to_string()));
-                    }
-                }
-            }
-            UserAction::ForceLogout => {
-                match users::force_logout(&actor, &services().db, target.id) {
-                    Ok(closed) => {
-                        action_target.set(None);
-                        if closed {
-                            state.ok("shift_ended");
-                        } else {
-                            state.ok("no_active_shift");
+                // AUD-11: Argon2id `hash` off the UI thread.
+                let target_id = target.id;
+                let target_username = target.username.clone();
+                spawn(async move {
+                    let result = tokio::task::spawn_blocking(move || {
+                        let services = services();
+                        users::reset_password(
+                            &actor,
+                            &services.db,
+                            services.hasher.as_ref(),
+                            target_id,
+                        )
+                    })
+                    .await;
+                    match result {
+                        Ok(Ok(password)) => {
+                            action_target.set(None);
+                            temp_password.set(Some((target_username, password)));
+                            state.ok("password_reset_done");
+                            list.restart();
                         }
-                        list.restart();
+                        Ok(Err(failure)) => {
+                            action_target.set(None);
+                            error.set(Some(tr(&failure.key).to_string()));
+                        }
+                        Err(_) => {
+                            action_target.set(None);
+                            error.set(Some(tr("unexpected_error").to_string()));
+                        }
                     }
-                    Err(failure) => {
-                        action_target.set(None);
-                        error.set(Some(tr(&failure.key).to_string()));
-                    }
-                }
+                });
             }
         }
         busy.set(false);
@@ -326,7 +332,6 @@ pub fn UsersPage() -> Element {
                         }
                     }
                     UserAction::ResetPassword => tr("reset_password_warning").to_string(),
-                    UserAction::ForceLogout => tr("close_shift_confirm").to_string(),
                 };
                 rsx! {
                     ConfirmDialog {
@@ -353,7 +358,6 @@ fn UserRow(
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let toggle = user.clone();
     let reset = user.clone();
-    let force = user.clone();
     let active = user.is_active;
     let is_self = Some(user.id) == current_user_id;
     rsx! {
@@ -410,12 +414,6 @@ fn UserRow(
                             r#type: "button",
                             onclick: move |_| on_action.call((reset.clone(), UserAction::ResetPassword)),
                             "{tr(\"reset_password\")}"
-                        }
-                        button {
-                            class: "btn btn-ghost btn-sm",
-                            r#type: "button",
-                            onclick: move |_| on_action.call((force.clone(), UserAction::ForceLogout)),
-                            "{tr(\"force_logout\")}"
                         }
                     }
                 }

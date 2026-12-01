@@ -48,6 +48,11 @@ pub fn create_backup(
     actor: Option<i64>,
     shift_id: Option<i64>,
 ) -> AppResult<PathBuf> {
+    // AUD-12: backups contain all user Argon2id hashes; a manual backup
+    // (`actor = Some`) requires an active user. Startup `auto_daily` passes None.
+    if let Some(id) = actor {
+        crate::services::users::require_active_user(db, &Actor::new(id, None))?;
+    }
     let dir = backup_dir(settings, paths);
     ensure_dir(&dir)?;
     let stamp = timestamp();
@@ -118,7 +123,10 @@ pub fn list(settings: &Settings, paths: &Paths) -> AppResult<Vec<BackupInfo>> {
         let entry = entry.map_err(AppError::from)?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with("haseb-") && !name.starts_with("safety-") {
+        if !name.starts_with("haseb-")
+            && !name.starts_with("safety-")
+            && !name.starts_with("pre-migration-")
+        {
             continue;
         }
         if !name.ends_with(".sqlite3") {
@@ -149,7 +157,9 @@ fn prune(dir: &Path, retention: i64) -> AppResult<()> {
         let entry = entry.map_err(AppError::from)?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !(name.starts_with("haseb-") || name.starts_with("safety-"))
+        if !(name.starts_with("haseb-")
+            || name.starts_with("safety-")
+            || name.starts_with("pre-migration-"))
             || !name.ends_with(".sqlite3")
         {
             continue;

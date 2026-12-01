@@ -455,13 +455,40 @@ pub fn low_stock_count(conn: &Connection) -> AppResult<i64> {
 }
 
 pub fn valuation(conn: &Connection) -> AppResult<(i64, i64, i64)> {
-    conn.query_row(
-        "SELECT COALESCE(CAST(SUM(stock_qty * cost_minor) AS INTEGER), 0),
-                COALESCE(CAST(SUM(stock_qty * COALESCE(discount_price_minor, price_minor)) AS INTEGER), 0),
-                COALESCE(CAST(SUM(stock_qty) AS INTEGER), 0)
-         FROM products WHERE is_active = 1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )
-    .map_err(AppError::from)
+    // Aggregated in Rust with `i128` checked math (AUD-05): SQLite would promote
+    // `stock_qty * cost_minor` overflow to REAL and clamp `CAST(... AS INTEGER)`
+    // to `i64::MAX`. Overflow -> `error.numeric_overflow`.
+    let mut stmt = conn
+        .prepare(
+            "SELECT stock_qty, cost_minor, COALESCE(discount_price_minor, price_minor)
+             FROM products WHERE is_active = 1",
+        )
+        .map_err(AppError::from)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
+        .map_err(AppError::from)?;
+
+    let mut cost_value: i128 = 0;
+    let mut retail_value: i128 = 0;
+    let mut total_units: i128 = 0;
+    for row in rows {
+        let (stock_qty, cost_minor, retail_minor) = row.map_err(AppError::from)?;
+        let stock = stock_qty as i128;
+        cost_value += stock * cost_minor as i128;
+        retail_value += stock * retail_minor as i128;
+        total_units += stock;
+    }
+    let narrow =
+        |value: i128| i64::try_from(value).map_err(|_| AppError::new("error.numeric_overflow"));
+    Ok((
+        narrow(cost_value)?,
+        narrow(retail_value)?,
+        narrow(total_units)?,
+    ))
 }

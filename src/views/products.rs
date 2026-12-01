@@ -82,6 +82,19 @@ fn parse_optional_amount(value: &str) -> Result<Option<i64>, String> {
     }
 }
 
+/// Cost parsing (AUD-02): empty -> `None`, explicit `"0"`/`"0.00"` -> `Some(0)`.
+/// `cost_minor` allows zero; `parse_optional_amount` is for discounts (`> 0`).
+fn parse_optional_non_negative_amount(value: &str) -> Result<Option<i64>, String> {
+    if value.trim().is_empty() {
+        return Ok(None);
+    }
+    match crate::domain::money::parse_amount(value) {
+        Some(amount) if amount.minor() >= 0 => Ok(Some(amount.minor())),
+        Some(_) => Err("error.negative_value".to_string()),
+        None => Err("error.invalid_amount".to_string()),
+    }
+}
+
 fn parse_non_negative_int(value: &str) -> Result<i64, String> {
     if value.trim().is_empty() {
         return Ok(0);
@@ -397,7 +410,9 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let symbol = state.settings.read().currency_symbol.clone();
 
-    let existing_result = product_id.map(|id| catalog::find_product(&services().db, id));
+    // AUD-11: run the synchronous DB reads once (not on every re-render/keystroke).
+    let existing_result =
+        use_hook(|| product_id.map(|id| catalog::find_product(&services().db, id)));
     let load_error = existing_result
         .as_ref()
         .and_then(|result| result.as_ref().err())
@@ -422,11 +437,11 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
     let mut error = use_signal(|| Option::<String>::None);
     let mut busy = use_signal(|| false);
     let current_category_id = existing.as_ref().and_then(|product| product.category_id);
-    let categories: Vec<_> = catalog::list_categories(&services().db, true)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|category| category.is_active || Some(category.id) == current_category_id)
-        .collect();
+    let categories: Vec<_> =
+        use_hook(|| catalog::list_categories(&services().db, true).unwrap_or_default())
+            .into_iter()
+            .filter(|category| category.is_active || Some(category.id) == current_category_id)
+            .collect();
 
     let select_image = move |_| {
         let file = rfd::FileDialog::new()
@@ -479,7 +494,7 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                 return;
             }
         };
-        let cost_minor = match parse_optional_amount(&value.cost) {
+        let cost_minor = match parse_optional_non_negative_amount(&value.cost) {
             Ok(Some(minor)) => minor,
             Ok(None) => 0,
             Err(key) => {
@@ -775,5 +790,49 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // AUD-02: cost parsing accepts zero; discount parsing stays strict (> 0).
+    #[test]
+    fn cost_accepts_zero_and_empty_but_discount_requires_positive() {
+        // Cost: "" -> None, "0"/"0.00" -> Some(0), "12.50" -> Some(1250).
+        assert_eq!(parse_optional_non_negative_amount(""), Ok(None));
+        assert_eq!(parse_optional_non_negative_amount("  "), Ok(None));
+        assert_eq!(parse_optional_non_negative_amount("0"), Ok(Some(0)));
+        assert_eq!(parse_optional_non_negative_amount("0.00"), Ok(Some(0)));
+        assert_eq!(parse_optional_non_negative_amount("12.50"), Ok(Some(1250)));
+        assert_eq!(
+            parse_optional_non_negative_amount("-1"),
+            Err("error.invalid_amount".to_string())
+        );
+        assert_eq!(
+            parse_optional_non_negative_amount("abc"),
+            Err("error.invalid_amount".to_string())
+        );
+
+        // Discount: "" -> None, but zero/negative are rejected.
+        assert_eq!(parse_optional_amount(""), Ok(None));
+        assert_eq!(parse_optional_amount("12.50"), Ok(Some(1250)));
+        assert_eq!(
+            parse_optional_amount("0"),
+            Err("error.discount_invalid".to_string())
+        );
+        assert_eq!(
+            parse_optional_amount("0.00"),
+            Err("error.discount_invalid".to_string())
+        );
+        assert_eq!(
+            parse_optional_amount("-1"),
+            Err("error.invalid_amount".to_string())
+        );
+        assert_eq!(
+            parse_optional_amount("abc"),
+            Err("error.invalid_amount".to_string())
+        );
     }
 }

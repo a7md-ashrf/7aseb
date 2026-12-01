@@ -91,7 +91,6 @@ fn checkout_cash(
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(received),
         },
-        &fixture.settings,
     )
     .expect("checkout")
 }
@@ -131,7 +130,7 @@ fn sale_and_partial_return_keep_ledger_consistent() {
         let now = crate::platform::clock::now_ms();
         let conn = fixture.db.lock().unwrap();
         let (net, net_tax) =
-            crate::data::sales::net_totals(&conn, now - 60_000, now + 60_000).unwrap();
+            crate::data::sales::net_totals(&conn, now - 60_000, now + 60_000, None).unwrap();
         assert_eq!(net, 1_000);
         assert_eq!(net_tax, 0);
     }
@@ -183,7 +182,6 @@ fn insufficient_stock_rolls_back_the_whole_sale() {
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(5_000),
         },
-        &fixture.settings,
     )
     .expect_err("sale should fail");
     assert_eq!(failure.key, "error.insufficient_stock");
@@ -253,7 +251,17 @@ fn late_and_receiptless_returns_succeed_for_any_active_user() {
         Some(session.shift.as_ref().expect("second shift").id),
     );
     fixture.actor = second_actor;
-    fixture.settings.return_window_days = 0;
+    {
+        let conn = fixture.db.lock().unwrap();
+        crate::data::settings::upsert(
+            &conn,
+            "return_window_days",
+            "0",
+            None,
+            crate::platform::clock::now_ms(),
+        )
+        .unwrap();
+    }
 
     let sale = checkout_cash(&fixture, &product, 1, 1_000);
     std::thread::sleep(std::time::Duration::from_millis(10));
@@ -281,9 +289,6 @@ fn user_cannot_deactivate_self() {
     let fixture = setup();
     let deactivate = users::set_active(&fixture.actor, &fixture.db, fixture.user.id, false);
     assert_eq!(deactivate.unwrap_err().key, "error.self_deactivate");
-
-    let force = users::force_logout(&fixture.actor, &fixture.db, fixture.user.id);
-    assert_eq!(force.unwrap_err().key, "error.self_deactivate");
 }
 
 #[test]
@@ -334,15 +339,19 @@ fn repair_reconciliation_resolves_cached_vs_ledger_drift() {
 
 #[test]
 fn profit_is_zero_after_full_refund_of_taxed_sale() {
-    let mut fixture = setup();
-    fixture.settings.tax_enabled = true;
-    fixture.settings.tax_rate_bps = 1400;
-    fixture.settings.tax_inclusive = false;
+    let fixture = setup();
+    {
+        let conn = fixture.db.lock().unwrap();
+        let now = crate::platform::clock::now_ms();
+        crate::data::settings::upsert(&conn, "tax_enabled", "true", None, now).unwrap();
+        crate::data::settings::upsert(&conn, "tax_rate_bps", "1400", None, now).unwrap();
+        crate::data::settings::upsert(&conn, "tax_inclusive", "false", None, now).unwrap();
+    }
     let product = create_product(&fixture.db, &fixture.actor, 10_000, 5);
 
     let sale = checkout_cash(&fixture, &product, 2, 30_000);
     assert_eq!(
-        reports::profit(&fixture.actor, &fixture.db, 0, i64::MAX).unwrap(),
+        reports::profit(&fixture.actor, &fixture.db, 0, i64::MAX, None).unwrap(),
         10_000
     );
 
@@ -358,23 +367,27 @@ fn profit_is_zero_after_full_refund_of_taxed_sale() {
     returns::create_return(&fixture.actor, &fixture.db, &request).unwrap();
     // 50% refunded yields exactly 50% of the initial profit.
     assert_eq!(
-        reports::profit(&fixture.actor, &fixture.db, 0, i64::MAX).unwrap(),
+        reports::profit(&fixture.actor, &fixture.db, 0, i64::MAX, None).unwrap(),
         5_000
     );
     returns::create_return(&fixture.actor, &fixture.db, &request).unwrap();
     assert_eq!(
-        reports::profit(&fixture.actor, &fixture.db, 0, i64::MAX).unwrap(),
+        reports::profit(&fixture.actor, &fixture.db, 0, i64::MAX, None).unwrap(),
         0
     );
 
     // Tax-inclusive variant: a full refund must also zero the profit.
-    let mut inclusive = setup();
-    inclusive.settings.tax_enabled = true;
-    inclusive.settings.tax_rate_bps = 1400;
-    inclusive.settings.tax_inclusive = true;
+    let inclusive = setup();
+    {
+        let conn = inclusive.db.lock().unwrap();
+        let now = crate::platform::clock::now_ms();
+        crate::data::settings::upsert(&conn, "tax_enabled", "true", None, now).unwrap();
+        crate::data::settings::upsert(&conn, "tax_rate_bps", "1400", None, now).unwrap();
+        crate::data::settings::upsert(&conn, "tax_inclusive", "true", None, now).unwrap();
+    }
     let product = create_product(&inclusive.db, &inclusive.actor, 10_000, 5);
     let sale = checkout_cash(&inclusive, &product, 1, 10_000);
-    assert!(reports::profit(&inclusive.actor, &inclusive.db, 0, i64::MAX).unwrap() > 0);
+    assert!(reports::profit(&inclusive.actor, &inclusive.db, 0, i64::MAX, None).unwrap() > 0);
     let eligibility =
         returns::eligibility(&inclusive.actor, &inclusive.db, sale.sale.id, false).unwrap();
     let request = ReturnRequest {
@@ -386,9 +399,231 @@ fn profit_is_zero_after_full_refund_of_taxed_sale() {
     };
     returns::create_return(&inclusive.actor, &inclusive.db, &request).unwrap();
     assert_eq!(
-        reports::profit(&inclusive.actor, &inclusive.db, 0, i64::MAX).unwrap(),
+        reports::profit(&inclusive.actor, &inclusive.db, 0, i64::MAX, None).unwrap(),
         0
     );
+}
+
+// AUD-03: report totals honor `cashier_id` and are not truncated Rust sums.
+#[test]
+fn report_totals_filter_by_cashier_id_and_use_sql_totals() {
+    let fixture = setup();
+    let db = &fixture.db;
+    let user1 = fixture.actor.user_id;
+    let shift_id = fixture.actor.shift_id.expect("shift");
+    let user2 = {
+        let conn = db.lock().unwrap();
+        crate::data::users::insert(
+            &conn,
+            crate::data::users::NewUser {
+                username: "second",
+                display_name: "Second",
+                password_hash: "x",
+                must_change_password: false,
+                created_by: Some(user1),
+            },
+            crate::platform::clock::now_ms(),
+        )
+        .unwrap()
+    };
+    let now = crate::platform::clock::now_ms();
+
+    let product = create_product(db, &fixture.actor, 10_000, 5);
+    let insert_sale = |receipt: &str, cashier_id: i64, total: i64, cost: i64| {
+        let conn = db.lock().unwrap();
+        let sale_id = crate::data::sales::insert(
+            &conn,
+            &crate::data::sales::SaleInsert {
+                receipt_no: receipt,
+                shift_id,
+                cashier_id,
+                subtotal_minor: total,
+                discount_total_minor: 0,
+                tax_total_minor: 0,
+                total_minor: total,
+                payment_method: crate::domain::sale::PaymentMethod::Cash,
+                cash_received_minor: Some(total),
+                change_minor: Some(0),
+                return_window_days: 14,
+                return_deadline_at: None,
+                tax_rate_bps: 0,
+                tax_inclusive: false,
+                created_at: now,
+            },
+        )
+        .unwrap();
+        crate::data::sales::insert_item(
+            &conn,
+            sale_id,
+            &crate::domain::sale::PricedLine {
+                product_id: product.id,
+                name: "P".to_string(),
+                sku: "S".to_string(),
+                unit_price_minor: total,
+                discount_minor: 0,
+                quantity: 1,
+                base_minor: total,
+                tax_minor: 0,
+                final_amount_minor: total,
+                cost_minor: cost,
+            },
+        )
+        .unwrap();
+        sale_id
+    };
+
+    // user1 sells 100.00 (cost 40.00); user2 sells 50.00 (cost 20.00).
+    let sale1 = insert_sale("R1", user1, 10_000, 4_000);
+    let _sale2 = insert_sale("R2", user2, 5_000, 2_000);
+
+    // returns processed by different users
+    {
+        let conn = db.lock().unwrap();
+        crate::data::returns::insert(
+            &conn,
+            &crate::data::returns::ReturnInsert {
+                return_no: "RET-1",
+                sale_id: sale1,
+                shift_id,
+                processed_by: user1,
+                reason: "x",
+                total_minor: 1_000,
+                payment_method: crate::domain::sale::PaymentMethod::Cash,
+                note: None,
+                created_at: now,
+            },
+        )
+        .unwrap();
+        crate::data::returns::insert(
+            &conn,
+            &crate::data::returns::ReturnInsert {
+                return_no: "RET-2",
+                sale_id: sale1,
+                shift_id,
+                processed_by: user2,
+                reason: "x",
+                total_minor: 500,
+                payment_method: crate::domain::sale::PaymentMethod::Cash,
+                note: None,
+                created_at: now,
+            },
+        )
+        .unwrap();
+    }
+
+    let conn = db.lock().unwrap();
+    let from = now - 60_000;
+    let to = now + 60_000;
+
+    // gross totals: store-wide vs per-user
+    assert_eq!(
+        crate::data::sales::range_totals(&conn, from, to, None)
+            .unwrap()
+            .1,
+        15_000
+    );
+    assert_eq!(
+        crate::data::sales::range_totals(&conn, from, to, Some(user1))
+            .unwrap()
+            .1,
+        10_000
+    );
+    assert_eq!(
+        crate::data::sales::range_totals(&conn, from, to, Some(user2))
+            .unwrap()
+            .1,
+        5_000
+    );
+    // user with no sales -> zeros, NOT store-wide totals
+    assert_eq!(
+        crate::data::sales::range_totals(&conn, from, to, Some(99_999))
+            .unwrap()
+            .1,
+        0
+    );
+
+    // profit honors cashier filter
+    assert_eq!(
+        crate::data::sales::profit_range(&conn, from, to, None).unwrap(),
+        9_000
+    );
+    assert_eq!(
+        crate::data::sales::profit_range(&conn, from, to, Some(user1)).unwrap(),
+        6_000
+    );
+    assert_eq!(
+        crate::data::sales::profit_range(&conn, from, to, Some(user2)).unwrap(),
+        3_000
+    );
+
+    // returns honor cashier filter (processed_by)
+    assert_eq!(
+        crate::data::returns::range_total(&conn, from, to, None)
+            .unwrap()
+            .1,
+        1_500
+    );
+    assert_eq!(
+        crate::data::returns::range_total(&conn, from, to, Some(user1))
+            .unwrap()
+            .1,
+        1_000
+    );
+    assert_eq!(
+        crate::data::returns::range_total(&conn, from, to, Some(user2))
+            .unwrap()
+            .1,
+        500
+    );
+}
+
+// AUD-05: integer overflow returns error.numeric_overflow, not silent clamp.
+#[test]
+fn integer_overflow_returns_numeric_overflow_not_clamped() {
+    let fixture = setup();
+    let db = &fixture.db;
+    let conn = db.lock().unwrap();
+    // near-overflow product triggers SUM(a*b) overflow
+    conn.execute(
+        "INSERT INTO products(sku, name, price_minor, cost_minor, stock_qty, reorder_level, is_active, created_at, updated_at, search_text)
+         VALUES ('OVF', 'Overflow', 1, ?1, ?1, 0, 1, 0, 0, 'overflow')",
+        rusqlite::params![i64::MAX],
+    )
+    .unwrap();
+    let result = crate::data::products::valuation(&conn);
+    assert_eq!(result.unwrap_err().key, "error.numeric_overflow");
+}
+
+// AUD-07: receiptless return can search recent refundable sales; blank query
+// lists recent; matching by product/SKU/cashier/receipt.
+#[test]
+fn returns_search_sales_blank_and_field_matching() {
+    let fixture = setup();
+    let product = create_product(&fixture.db, &fixture.actor, 1_000, 5);
+    let _sale = checkout_cash(&fixture, &product, 1, 1_000);
+    let actor = &fixture.actor;
+
+    // blank query -> recent refundable sales
+    let recent = returns::search_sales(actor, &fixture.db, "").unwrap();
+    assert_eq!(recent.len(), 1);
+
+    // match by product name
+    let by_name = returns::search_sales(actor, &fixture.db, "Test Product").unwrap();
+    assert_eq!(by_name.len(), 1);
+    // match by SKU
+    let by_sku = returns::search_sales(actor, &fixture.db, &product.sku).unwrap();
+    assert_eq!(by_sku.len(), 1);
+    // match by cashier display name
+    let by_cashier = returns::search_sales(actor, &fixture.db, "Ahmed").unwrap();
+    assert_eq!(by_cashier.len(), 1);
+    // match by receipt number
+    let receipt = recent[0].receipt_no.clone();
+    let by_receipt = returns::search_sales(actor, &fixture.db, &receipt).unwrap();
+    assert_eq!(by_receipt.len(), 1);
+    // no match
+    assert!(returns::search_sales(actor, &fixture.db, "zzz-nope")
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -590,7 +825,6 @@ fn duplicate_cart_lines_are_coalesced_before_stock_check() {
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(5_000),
         },
-        &fixture.settings,
     )
     .unwrap_err();
     assert_eq!(failure.key, "error.insufficient_stock");
@@ -725,7 +959,6 @@ fn numeric_overflow_rolls_back_checkout_and_stock_adjustment() {
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(i64::MAX),
         },
-        &fixture.settings,
     )
     .unwrap_err();
     assert_eq!(failure.key, "error.numeric_overflow");

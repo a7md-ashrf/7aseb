@@ -5,7 +5,6 @@ use crate::domain::errors::{AppError, AppResult};
 use crate::domain::money::Money;
 use crate::domain::product::Product;
 use crate::domain::sale::{quote, Cart, CartLine, CheckoutRequest, PaymentMethod, SaleDetail};
-use crate::domain::settings::Settings;
 use crate::domain::user::Actor;
 use crate::platform::clock::{business_date, now_ms, return_deadline};
 
@@ -107,28 +106,26 @@ pub fn revalidate(db: &Db, cart: &Cart) -> AppResult<CartValidation> {
     })
 }
 
-pub fn checkout(
-    actor: &Actor,
-    db: &Db,
-    request: &CheckoutRequest,
-    settings: &Settings,
-) -> AppResult<SaleDetail> {
+pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<SaleDetail> {
     let shift_id = actor.require_shift()?;
     if request.cart.lines.is_empty() {
         return Err(AppError::new("error.cart_empty"));
     }
     let now = now_ms();
     let business = business_date(now);
-    let prefix = if settings.receipt_prefix.trim().is_empty() {
-        "INV".to_string()
-    } else {
-        settings.receipt_prefix.trim().to_string()
-    };
     let mut cart = request.cart.clone();
     cart.coalesce_duplicates();
 
     db.txn(|tx| {
         crate::data::users::verify_actor(tx, actor)?;
+        // AUD-12: read authoritative settings inside the transaction rather
+        // than trusting `&Settings` captured from UI state outside it.
+        let settings = crate::data::settings::load(tx)?;
+        let prefix = if settings.receipt_prefix.trim().is_empty() {
+            "INV".to_string()
+        } else {
+            settings.receipt_prefix.trim().to_string()
+        };
         let open =
             shifts::current_open(tx)?.ok_or_else(|| AppError::new("error.no_active_shift"))?;
         if open.id != shift_id || open.user_id != actor.user_id {

@@ -104,31 +104,39 @@ pub fn BackupsPage() -> Element {
         busy.set(true);
         restore_error.set(None);
         let settings = state.settings.read().clone();
-        let result = backup::restore(
-            &actor,
-            &services().db,
-            services().hasher.as_ref(),
-            &settings,
-            &services().paths,
-            &path,
-            &password_value,
-        );
-        busy.set(false);
-        match result {
-            Ok(_) => {
-                restore_target.set(None);
-                password.set(String::new());
-                // The live DB was just replaced: invalidate the stale
-                // in-memory session and reload state from the restored DB.
-                state.restart_required.set(true);
-                state.clear_session();
-                state.reload_settings();
-                if let Ok(has_users) = services().has_users() {
-                    state.has_users.set(has_users);
+        // AUD-11: Argon2id + SQLite `Backup::run_to_completion` off the UI thread.
+        spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let services = services();
+                backup::restore(
+                    &actor,
+                    &services.db,
+                    services.hasher.as_ref(),
+                    &settings,
+                    &services.paths,
+                    &path,
+                    &password_value,
+                )
+            })
+            .await;
+            busy.set(false);
+            match result {
+                Ok(Ok(_)) => {
+                    restore_target.set(None);
+                    password.set(String::new());
+                    // The live DB was just replaced: invalidate the stale
+                    // in-memory session and reload state from the restored DB.
+                    state.restart_required.set(true);
+                    state.clear_session();
+                    state.reload_settings();
+                    if let Ok(has_users) = services().has_users() {
+                        state.has_users.set(has_users);
+                    }
                 }
+                Ok(Err(failure)) => restore_error.set(Some(tr(&failure.key).to_string())),
+                Err(_) => restore_error.set(Some(tr("unexpected_error").to_string())),
             }
-            Err(failure) => restore_error.set(Some(tr(&failure.key).to_string())),
-        }
+        });
     };
 
     let restore_value = restore_target.read().clone();

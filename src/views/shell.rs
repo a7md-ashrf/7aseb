@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 
 use crate::app::AppState;
 use crate::components::nav::Sidebar;
-use crate::components::ui::{Icon, LanguageToggle, Modal, MoneyText};
+use crate::components::ui::{Icon, LanguageToggle, Modal};
 use crate::routes::Route;
 use crate::services::services;
 use crate::views::auth::{ChangePasswordForm, LoginForm, SetupForm};
@@ -417,74 +417,3 @@ pub fn NotFoundPage() -> Element {
 }
 
 // ---------------------------------------------------------------------------
-// Shift card
-// ---------------------------------------------------------------------------
-
-#[component]
-pub fn ShiftMiniCard() -> Element {
-    let state = use_context::<AppState>();
-    let tr = use_tr();
-    let symbol = state.settings.read().currency_symbol.clone();
-
-    // Refresh tick. If AppState has (or gets) a global "data version" signal
-    // that you bump after sales/refunds/shift changes, read it in the resource
-    // below instead and delete this timer.
-    let mut refresh = use_signal(|| 0u64);
-    use_future(move || async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-            refresh += 1;
-        }
-    });
-
-    // The DB query runs off the UI thread and re-runs when the actor or the
-    // refresh tick changes, instead of querying inside render.
-    let summary = use_resource(move || {
-        let actor = state.actor();
-        let _tick = *refresh.read();
-        async move {
-            let actor = actor?;
-            tokio::task::spawn_blocking(move || {
-                crate::services::shifts::current_summary(&services().db, &actor)
-                    .ok()
-                    .flatten()
-            })
-            .await
-            .ok()
-            .flatten()
-        }
-    });
-
-    let value = summary.read();
-    match &*value {
-        // First load still running.
-        None => rsx! {
-            p { class: "muted small", "…" }
-        },
-        Some(None) => rsx! {
-            p { class: "muted", "{tr(\"no_active_shift\")}" }
-        },
-        Some(Some(summary)) => rsx! {
-            div { class: "shift-mini",
-                div {
-                    span { class: "muted small", "{tr(\"expected_cash\")}" }
-                    MoneyText {
-                        minor: summary.expected_cash_minor,
-                        symbol: symbol.clone(),
-                    }
-                }
-                div {
-                    span { class: "muted small", "{tr(\"sales_count\")}" }
-                    strong { dir: "ltr", "{summary.sales_count}" }
-                }
-                div {
-                    span { class: "muted small", "{tr(\"refunds\")}" }
-                    MoneyText {
-                        minor: summary.refunds_total_minor,
-                        symbol: symbol.clone(),
-                    }
-                }
-            }
-        },
-    }
-}

@@ -25,6 +25,8 @@ pub fn lookup_by_receipt(actor: &Actor, db: &Db, receipt_no: &str) -> AppResult<
 pub fn search_sales(actor: &Actor, db: &Db, query: &str) -> AppResult<Vec<Sale>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
+    // AUD-07: blank query -> recent refundable sales; otherwise match receipt,
+    // cashier, or product name/SKU. Fully-refunded sales are excluded.
     let filter = SaleFilter {
         from: None,
         to: None,
@@ -32,7 +34,12 @@ pub fn search_sales(actor: &Actor, db: &Db, query: &str) -> AppResult<Vec<Sale>>
         shift_id: None,
         payment: None,
         status: None,
-        query: Some(query.to_string()),
+        query: if query.trim().is_empty() {
+            None
+        } else {
+            Some(query.trim().to_string())
+        },
+        refundable_only: true,
         limit: 20,
     };
     sales::list(&conn, &filter)

@@ -41,7 +41,20 @@ pub fn validate(settings: &Settings) -> AppResult<()> {
     if !(1..=365).contains(&settings.backup_retention) {
         return Err(AppError::new("error.backup_retention"));
     }
-    if settings.receipt_prefix.trim().is_empty() {
+    let receipt_prefix = settings.receipt_prefix.trim();
+    if receipt_prefix.is_empty() {
+        return Err(AppError::new("error.receipt_prefix"));
+    }
+    // AUD-12: returns use hardcoded prefix "RET"; a sale prefix of "RET"
+    // collides visually. Reject case-insensitively.
+    if receipt_prefix.eq_ignore_ascii_case("RET") {
+        return Err(AppError::new("error.receipt_prefix"));
+    }
+    // Reject prefix characters that would break `PREFIX-YYYYMMDD-NNNN`.
+    if !receipt_prefix
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
         return Err(AppError::new("error.receipt_prefix"));
     }
     if !(58..=120).contains(&settings.receipt_width_mm) {

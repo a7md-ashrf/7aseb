@@ -126,21 +126,53 @@ pub fn list(conn: &Connection, filter: &AuditFilter) -> AppResult<Vec<AuditEvent
 
 pub type AuthEventRow = (i64, Option<i64>, Option<String>, String, i64);
 
+/// Filters for the `/audit` auth-events view (AUD-11).
+#[derive(Default, Clone)]
+pub struct AuthEventFilter {
+    pub actor_id: Option<i64>,
+    pub action: Option<String>,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub limit: i64,
+}
+
 pub fn list_auth_events(
     conn: &Connection,
-    username: Option<&str>,
-    limit: i64,
+    filter: &AuthEventFilter,
 ) -> AppResult<Vec<AuthEventRow>> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, user_id, username_attempted, event_type, occurred_at
-             FROM auth_events
-             WHERE (?1 IS NULL OR username_attempted = ?1)
-             ORDER BY occurred_at DESC LIMIT ?2",
-        )
-        .map_err(AppError::from)?;
+    // AUD-11: honor filters, `LEFT JOIN users` + `username_attempted` fallback
+    // (so `lock`/`reauth_failed` aren't blank), `, id DESC`.
+    let mut sql = String::from(
+        "SELECT a.id, a.user_id, COALESCE(u.display_name, a.username_attempted),
+                a.event_type, a.occurred_at
+         FROM auth_events a LEFT JOIN users u ON u.id = a.user_id
+         WHERE 1=1",
+    );
+    let mut args: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(actor_id) = filter.actor_id {
+        args.push(actor_id.into());
+        sql.push_str(&format!(" AND a.user_id = ?{}", args.len()));
+    }
+    if let Some(action) = filter.action.as_ref().filter(|a| !a.trim().is_empty()) {
+        args.push(format!("%{}%", action.trim()).into());
+        sql.push_str(&format!(" AND a.event_type LIKE ?{}", args.len()));
+    }
+    if let Some(from) = filter.from {
+        args.push(from.into());
+        sql.push_str(&format!(" AND a.occurred_at >= ?{}", args.len()));
+    }
+    if let Some(to) = filter.to {
+        args.push(to.into());
+        sql.push_str(&format!(" AND a.occurred_at < ?{}", args.len()));
+    }
+    args.push(filter.limit.clamp(1, 2000).into());
+    sql.push_str(&format!(
+        " ORDER BY a.occurred_at DESC, a.id DESC LIMIT ?{}",
+        args.len()
+    ));
+    let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
     let rows = stmt
-        .query_map(params![username, limit.clamp(1, 2000)], |row| {
+        .query_map(rusqlite::params_from_iter(args.iter()), |row| {
             Ok((
                 row.get(0)?,
                 row.get(1)?,

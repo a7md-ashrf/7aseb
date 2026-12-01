@@ -153,28 +153,12 @@ pub fn history_for_product(
     stock::list_for_product(&conn, product_id, limit)
 }
 
+/// Read-only reconciliation for UI polling (AUD-11). Audit `ledger_mismatch`
+/// rows are written only at startup / explicit repair, not on every read.
 pub fn reconciliation(actor: &Actor, db: &Db) -> AppResult<Vec<stock::LedgerMismatch>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    let mismatches = stock::ledger_mismatches(&conn)?;
-    let now = now_ms();
-    for mismatch in &mismatches {
-        audit::log(
-            &conn,
-            Some(actor.user_id),
-            "ledger_mismatch",
-            "product",
-            Some(&mismatch.product_id.to_string()),
-            Some(serde_json::json!({
-                "name": mismatch.product_name,
-                "cached_stock": mismatch.cached_stock,
-                "ledger_sum": mismatch.ledger_sum
-            })),
-            actor.shift_id,
-            now,
-        )?;
-    }
-    Ok(mismatches)
+    stock::ledger_mismatches(&conn)
 }
 
 pub fn repair_reconciliation(actor: &Actor, db: &Db) -> AppResult<usize> {

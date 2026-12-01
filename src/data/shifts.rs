@@ -150,6 +150,14 @@ pub fn close_stale(conn: &Connection, now: i64) -> AppResult<Vec<Shift>> {
     for id in ids {
         let expected = compute_expected_cash(conn, id)?;
         let shift = find(conn, id)?;
+        // §2.1: end a stale shift at its last activity, not "now".
+        let ended_at = match shift.as_ref() {
+            Some(s) => match s.last_activity_at {
+                Some(t) if t >= s.started_at => t,
+                _ => now,
+            },
+            None => now,
+        };
         close(
             conn,
             id,
@@ -159,9 +167,20 @@ pub fn close_stale(conn: &Connection, now: i64) -> AppResult<Vec<Shift>> {
             Some("أُغلقت تلقائياً عند إعادة تشغيل التطبيق"),
             crate::domain::shift::END_REASON_APP_RESTARTED,
             shift.as_ref().map(|s| s.user_id),
-            now,
+            ended_at,
         )?;
         if let Some(shift) = find(conn, id)? {
+            // AUD-12: audit row written inside the close_stale transaction.
+            crate::data::audit::log(
+                conn,
+                Some(shift.user_id),
+                "shift_auto_closed",
+                "shift",
+                Some(&shift.id.to_string()),
+                Some(serde_json::json!({"reason": "app_restarted"})),
+                Some(shift.id),
+                now,
+            )?;
             closed.push(shift);
         }
     }

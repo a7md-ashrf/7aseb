@@ -63,7 +63,8 @@ pub fn DiagnosticsPage() -> Element {
             }
 
             if let Some(failure) = error.read().clone() {
-                div { class: "callout danger", "{tr(&failure)}" }
+                // AUD-11: `error` already stores the translated message; don't translate twice.
+                div { class: "callout danger", "{failure}" }
             }
 
             match diagnostics() {

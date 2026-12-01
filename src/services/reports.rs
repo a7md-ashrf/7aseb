@@ -35,10 +35,10 @@ pub fn dashboard(actor: &Actor, db: &Db) -> AppResult<DashboardStats> {
     let (from, to) = day_range_utc(now);
     let conn = db.lock()?;
     let (today_sales_count, today_gross_minor, today_tax_minor, today_discount_minor) =
-        sales_repo::range_totals(&conn, from, to)?;
-    let (today_net_minor, today_net_tax_minor) = sales_repo::net_totals(&conn, from, to)?;
+        sales_repo::range_totals(&conn, from, to, None)?;
+    let (today_net_minor, today_net_tax_minor) = sales_repo::net_totals(&conn, from, to, None)?;
     let (today_refunds_count, today_refund_total_minor, _) =
-        returns_repo::range_total(&conn, from, to)?;
+        returns_repo::range_total(&conn, from, to, None)?;
     let active_shift = shifts::current_open(&conn)?;
     let active_shift_expected_cash_minor = match &active_shift {
         Some(shift) => Some(shifts::compute_expected_cash(&conn, shift.id)?),
@@ -86,6 +86,7 @@ pub fn sales_report(actor: &Actor, db: &Db, filter: SalesReportFilter) -> AppRes
             payment: filter.payment,
             status: filter.status,
             query: filter.query,
+            refundable_only: false,
             limit: filter.limit,
         },
     )
@@ -128,10 +129,16 @@ pub fn inventory_report(actor: &Actor, db: &Db) -> AppResult<InventoryReport> {
     })
 }
 
-pub fn profit(actor: &Actor, db: &Db, from: i64, to: i64) -> AppResult<i64> {
+pub fn profit(
+    actor: &Actor,
+    db: &Db,
+    from: i64,
+    to: i64,
+    cashier_id: Option<i64>,
+) -> AppResult<i64> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    sales_repo::profit_range(&conn, from, to)
+    sales_repo::profit_range(&conn, from, to, cashier_id)
 }
 
 pub fn movements(actor: &Actor, db: &Db, limit: i64) -> AppResult<Vec<StockMovement>> {
@@ -153,12 +160,11 @@ pub fn audit_events(
 pub fn auth_events(
     actor: &Actor,
     db: &Db,
-    username: Option<&str>,
-    limit: i64,
-) -> AppResult<Vec<crate::data::audit::AuthEventRow>> {
+    filter: &audit::AuthEventFilter,
+) -> AppResult<Vec<audit::AuthEventRow>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    audit::list_auth_events(&conn, username, limit)
+    audit::list_auth_events(&conn, filter)
 }
 
 pub fn users_for_filter(actor: &Actor, db: &Db) -> AppResult<Vec<User>> {

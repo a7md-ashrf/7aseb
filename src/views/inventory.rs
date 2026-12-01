@@ -210,16 +210,13 @@ pub fn InventoryPage() -> Element {
             },
         };
         match result {
-            Ok(updated) => {
+            Ok(_updated) => {
                 state.ok("stock_adjusted");
                 adjust_target.set(None);
                 tick += 1;
                 products.restart();
                 movements.restart();
                 error.set(None);
-                if movement_target.read().is_some() {
-                    let _ = updated;
-                }
             }
             Err(failure) => adjust_error.set(Some(tr(&failure.key).to_string())),
         }

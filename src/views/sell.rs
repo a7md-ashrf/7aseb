@@ -143,6 +143,10 @@ pub fn SellPage() -> Element {
         }
         let index = (*selected.read()).min(items.len().saturating_sub(1));
         let product = items[index].clone();
+        // AUD-10: keyboard cannot land on / add an out-of-stock card.
+        if product.is_out_of_stock() {
+            return;
+        }
         match add_to_cart(&mut state, &product, 1) {
             Ok(()) => {
                 query.set(String::new());
@@ -166,17 +170,25 @@ pub fn SellPage() -> Element {
             else {
                 return;
             };
-            if items.is_empty() {
+            // AUD-10: skip disabled (out-of-stock) cards.
+            let order: Vec<usize> = items
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| !p.is_out_of_stock())
+                .map(|(i, _)| i)
+                .collect();
+            if order.is_empty() {
                 selected.set(0);
                 return;
             }
-            let current = (*selected.read()).min(items.len() - 1);
-            let next = if event.key() == Key::ArrowDown {
-                current.saturating_add(1).min(items.len() - 1)
+            let current = *selected.read();
+            let pos = order.iter().position(|&i| i == current).unwrap_or(0);
+            let next_pos = if event.key() == Key::ArrowDown {
+                (pos + 1).min(order.len() - 1)
             } else {
-                current.saturating_sub(1)
+                pos.saturating_sub(1)
             };
-            selected.set(next);
+            selected.set(order[next_pos]);
         }
         Key::Escape if !query.read().is_empty() => {
             query.set(String::new());
@@ -271,7 +283,7 @@ pub fn SellPage() -> Element {
                     payment_method: method,
                     cash_received_minor: received,
                 };
-                let result = checkout::checkout(&actor, &services().db, &request, &settings_now);
+                let result = checkout::checkout(&actor, &services().db, &request);
                 processing.set(false);
                 match result {
                     Ok(detail) => {
@@ -310,46 +322,52 @@ pub fn SellPage() -> Element {
     let receipt_for_modal = receipt.read().clone();
     rsx! {
         div {
-            class: "sell-layout",
-            onkeydown: move |event: KeyboardEvent| match event.key() {
-                Key::F2 => {
-                    event.prevent_default();
-                    focus_search();
-                }
-                Key::F4 => {
-                    event.prevent_default();
-                    if !state.cart.read().lines.is_empty() {
-                        show_payment.set(true);
-                        let total = quote(&state.cart.read(), state.settings.read().tax_config()).total_minor;
-                        cash_received.set(crate::domain::money::format_minor(total));
-                        payment_method.set(PaymentMethod::Cash);
-                        payment_error.set(None);
-                    }
-                }
-                Key::F9 => {
-                    event.prevent_default();
-                    if !state.cart.read().lines.is_empty() {
-                        let current = state.cart.read().clone();
-                        state.held_sales.with_mut(|held| held.push(current));
-                        state.cart.set(Cart::default());
-                        state.ok("hold_sale");
+            class: "sell-root",
+            // AUD-10: key handling on a root wrapper so Escape/F4/F9 work
+            // inside modals (which are siblings of `sell-layout`).
+            onkeydown: move |event: KeyboardEvent| {
+                // Any open modal suppresses F4/F9 shortcuts.
+                let any_modal_open = *show_payment.read()
+                    || *show_held.read()
+                    || *show_clear.read()
+                    || receipt.read().is_some();
+                match event.key() {
+                    Key::F2 => {
+                        event.prevent_default();
                         focus_search();
                     }
+                    Key::F4 => {
+                        event.prevent_default();
+                        if !any_modal_open && !state.cart.read().lines.is_empty() {
+                            let total = quote(&state.cart.read(), state.settings.read().tax_config()).total_minor;
+                            notices.set(Vec::new());
+                            show_payment.set(true);
+                            cash_received.set(crate::domain::money::format_minor(total));
+                            payment_method.set(PaymentMethod::Cash);
+                            payment_error.set(None);
+                        }
+                    }
+                    Key::F9 => {
+                        event.prevent_default();
+                        if !any_modal_open && !state.cart.read().lines.is_empty() {
+                            let current = state.cart.read().clone();
+                            state.held_sales.with_mut(|held| held.push(current));
+                            state.cart.set(Cart::default());
+                            notices.set(Vec::new());
+                            state.ok("hold_sale");
+                            focus_search();
+                        }
+                    }
+                    Key::Escape => {
+                        if *show_payment.read() { show_payment.set(false); }
+                        if *show_held.read() { show_held.set(false); }
+                        if *show_clear.read() { show_clear.set(false); }
+                        if receipt.read().is_some() { receipt.set(None); focus_search(); }
+                    }
+                    _ => {}
                 }
-                Key::Escape => {
-                    if *show_payment.read() {
-                        show_payment.set(false);
-                    }
-                    if *show_held.read() {
-                        show_held.set(false);
-                    }
-                    if receipt.read().is_some() {
-                        receipt.set(None);
-                        focus_search();
-                    }
-                }
-                _ => {}
             },
+            div { class: "sell-layout",
             div { class: "sell-main",
                 div { class: "sell-search-row",
                     div { class: "search-box",
@@ -737,6 +755,7 @@ pub fn SellPage() -> Element {
                     focus_search();
                 },
             }
+        }
         }
     }
 }

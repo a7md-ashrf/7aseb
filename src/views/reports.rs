@@ -119,14 +119,21 @@ pub fn ReportsPage() -> Element {
                         },
                     )?;
                     let shifts = reports::shift_summaries(&actor, &db, applied.2, from, to, 50)?;
-                    let profit_minor = reports::profit(&actor, &db, from, to)?;
-                    let gross_minor = sales.iter().map(|sale| sale.total_minor).sum();
-                    // Refunds are listed by refund date; net revenue must be
-                    // the sale-date cohort so the cards do not mix cohorts.
-                    let refunds_minor = returns.iter().map(|ret| ret.total_minor).sum();
-                    let net_minor = {
+                    // Summary cards use SQL/i128-checked totals (not sums over
+                    // truncated `Vec`s), and honor the user filter (AUD-03).
+                    let cashier_id = applied.2;
+                    let profit_minor = reports::profit(&actor, &db, from, to, cashier_id)?;
+                    let (gross_minor, refunds_minor, net_minor) = {
                         let conn = db.lock()?;
-                        crate::data::sales::net_totals(&conn, from, to)?.0
+                        let gross_minor =
+                            crate::data::sales::range_totals(&conn, from, to, cashier_id)?.1;
+                        // Refunds are listed by refund date; net revenue must be
+                        // the sale-date cohort so the cards do not mix cohorts.
+                        let refunds_minor =
+                            crate::data::returns::range_total(&conn, from, to, cashier_id)?.1;
+                        let net_minor =
+                            crate::data::sales::net_totals(&conn, from, to, cashier_id)?.0;
+                        (gross_minor, refunds_minor, net_minor)
                     };
                     Ok(ReportData {
                         sales,

@@ -172,12 +172,28 @@ pub fn list(conn: &Connection, filter: &ReturnFilter) -> AppResult<Vec<Return>> 
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
 
-pub fn range_total(conn: &Connection, from: i64, to: i64) -> AppResult<(i64, i64, i64)> {
+pub fn range_total(
+    conn: &Connection,
+    from: i64,
+    to: i64,
+    cashier_id: Option<i64>,
+) -> AppResult<(i64, i64, i64)> {
+    // `cashier_id` filters `r.processed_by`, matching `ReturnFilter.cashier_id`.
+    // `SUM` overflow -> SQLite "integer overflow" -> error.numeric_overflow.
+    let (cashier_clause, params): (&str, Vec<rusqlite::types::Value>) = match cashier_id {
+        Some(id) => (
+            " AND processed_by = ?3",
+            vec![from.into(), to.into(), id.into()],
+        ),
+        None => ("", vec![from.into(), to.into()]),
+    };
     conn.query_row(
-        "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0),
-                COALESCE(CAST(SUM(CASE WHEN payment_method='cash' THEN total_minor ELSE 0 END) AS INTEGER), 0)
-         FROM returns WHERE created_at >= ?1 AND created_at < ?2",
-        params![from, to],
+        &format!(
+            "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0),
+                    COALESCE(CAST(SUM(CASE WHEN payment_method='cash' THEN total_minor ELSE 0 END) AS INTEGER), 0)
+             FROM returns WHERE created_at >= ?1 AND created_at < ?2{cashier_clause}"
+        ),
+        rusqlite::params_from_iter(params.iter()),
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )
     .map_err(AppError::from)

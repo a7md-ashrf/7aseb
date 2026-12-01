@@ -77,12 +77,16 @@ pub fn SetupForm() -> Element {
             .await;
             match result {
                 Ok(Ok(setup)) => {
-                    state.has_users.set(true);
                     state.reload_settings();
                     state.ok("setup_completed");
                     match setup.recovery_code {
+                        // Keep `has_users` false while the one-time recovery
+                        // code is shown; flipping it would unmount this form
+                        // before the user can copy the code. `RecoveryCodeCard`
+                        // sets it in `on_continue`.
                         Some(code) => recovery_code.set(Some(code)),
                         None => {
+                            state.has_users.set(true);
                             navigator.push(Route::Login {});
                         }
                     }
@@ -175,7 +179,7 @@ pub fn SetupForm() -> Element {
 }
 
 #[component]
-fn RecoveryCodeCard(code: String, on_continue: EventHandler<()>) -> Element {
+pub(crate) fn RecoveryCodeCard(code: String, on_continue: EventHandler<()>) -> Element {
     let state = use_context::<AppState>();
     let lang = state.lang();
     let tr = move |key: &str| t(lang, key);
@@ -650,5 +654,48 @@ pub fn ChangePasswordForm() -> Element {
                 button { class: "btn btn-primary btn-block btn-lg", r#type: "submit", "{tr(\"save\")}" }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::AppState;
+    use crate::domain::settings::Settings;
+    use crate::routes::Route;
+
+    // AUD-01: while a one-time recovery code is shown, `has_users` must stay
+    // false (SetupForm not unmounted); RecoveryCodeCard renders regardless.
+    #[test]
+    fn recovery_code_card_renders_one_time_code_with_continue() {
+        fn harness() -> Element {
+            use_context_provider(|| AppState::new_for_test(Settings::default(), false));
+            rsx! {
+                crate::views::auth::RecoveryCodeCard {
+                    code: "TEST-CODE-1234".to_string(),
+                    on_continue: move |_| {},
+                }
+            }
+        }
+        let mut dom = VirtualDom::new(harness);
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert!(html.contains("TEST-CODE-1234"), "code rendered: {html}");
+        // `on_continue` wiring is not leaked into markup.
+        assert!(!html.contains("on_continue"));
+    }
+
+    // `auth_route_target` must not force `/setup` away while `has_users` is
+    // still false (the recovery-code phase); it only routes once has_users=true.
+    #[test]
+    fn setup_not_redirected_while_recovery_code_pending() {
+        assert_eq!(
+            crate::views::shell::auth_route_target(&Route::Setup {}, false, false, false),
+            None
+        );
+        assert_eq!(
+            crate::views::shell::auth_route_target(&Route::Setup {}, true, false, false),
+            Some(Route::Login {})
+        );
     }
 }

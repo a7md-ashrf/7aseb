@@ -61,6 +61,40 @@ impl From<rusqlite::Error> for AppError {
         if detail.contains("UNIQUE constraint failed: categories.name") {
             return AppError::with_detail("error.category_exists", detail);
         }
+        // Trigger-aborted category duplicate (0005 duplicate triggers).
+        if detail.contains("category exists") {
+            return AppError::with_detail("error.category_exists", detail);
+        }
+        // Map schema trigger aborts to stable keys (AUD-12 / 0005 / 0006).
+        for (needle, key) in [
+            ("invalid shift bounds", "error.shift_invalid"),
+            ("product delete forbidden", "error.product_delete_forbidden"),
+            (
+                "category delete forbidden",
+                "error.category_delete_forbidden",
+            ),
+            (
+                "product name must not be empty",
+                "error.product_name_required",
+            ),
+            ("refunds must not decrease", "error.refunds_nondecreasing"),
+            ("refund exceeds sale line", "error.refund_exceeds"),
+            ("return exceeds remaining sale line", "error.return_exceeds"),
+            ("invalid receipt sequence", "error.invalid_receipt_sequence"),
+            (
+                "sku and barcode must not be empty",
+                "error.sku_barcode_required",
+            ),
+        ] {
+            if detail.contains(needle) {
+                return AppError::with_detail(key, detail);
+            }
+        }
+        // SQLite raises "integer overflow" for SUM/integer arithmetic overflow;
+        // surface it as a numeric-overflow error, not generic `error.database`.
+        if detail.contains("integer overflow") {
+            return AppError::with_detail("error.numeric_overflow", detail);
+        }
         AppError::with_detail("error.database", detail)
     }
 }

@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::app::AppState;
-use crate::components::ui::{Icon, LanguageToggle, MoneyText};
+use crate::components::ui::{Icon, LanguageToggle};
 use crate::routes::Route;
 
 const LOGO: Asset = asset!("/assets/7-logo.png");
@@ -123,29 +123,5 @@ pub fn Sidebar() -> Element {
                 }
             }
         }
-    }
-}
-
-#[component]
-pub fn ShiftChip(#[props(default)] show_amount: bool) -> Element {
-    let state = use_context::<AppState>();
-    let lang = state.lang();
-    let tr = move |key: &str| crate::i18n::t(lang, key);
-    let Some(actor) = state.actor() else {
-        return rsx! {};
-    };
-    let summary = crate::services::shifts::current_summary(&crate::services::services().db, &actor)
-        .ok()
-        .flatten();
-    match summary {
-        Some(summary) => rsx! {
-            div { class: "shift-summary-chip",
-                div { span { class: "muted small", "{tr(\"expected_cash\")}" } MoneyText { minor: summary.expected_cash_minor, symbol: state.settings.read().currency_symbol.clone() } }
-                if show_amount {
-                    div { span { class: "muted small", "{tr(\"sales_count\")}" } strong { dir: "ltr", "{summary.sales_count}" } }
-                }
-            }
-        },
-        None => rsx! {},
     }
 }

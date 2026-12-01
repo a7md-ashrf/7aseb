@@ -68,6 +68,10 @@ pub fn create_category(actor: &Actor, db: &Db, name: &str) -> AppResult<Category
         return Err(AppError::new("error.category_name"));
     }
     let normalized = normalize_search(name);
+    // §2.1: names that normalize to empty (e.g. tatweel/diacritic-only) rejected.
+    if normalized.trim().is_empty() {
+        return Err(AppError::new("error.category_name"));
+    }
     let now = now_ms();
     let id = db.txn(|tx| {
         if categories::name_taken(tx, name, &normalized, None)? {
@@ -97,6 +101,9 @@ pub fn rename_category(actor: &Actor, db: &Db, id: i64, name: &str) -> AppResult
         return Err(AppError::new("error.category_name"));
     }
     let normalized = normalize_search(name);
+    if normalized.trim().is_empty() {
+        return Err(AppError::new("error.category_name"));
+    }
     let now = now_ms();
     db.txn(|tx| {
         let existing =

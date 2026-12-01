@@ -79,7 +79,7 @@ pub fn AuditPage() -> Element {
     });
 
     let auth_events = use_resource(move || {
-        let _ = applied.read();
+        let applied = applied.read().clone();
         async move {
             let db = services().db.clone();
             let actor = state.actor();
@@ -87,7 +87,19 @@ pub fn AuditPage() -> Element {
                 let Some(actor) = actor else {
                     return Ok(Vec::new());
                 };
-                reports::auth_events(&actor, &db, None, 200)
+                // AUD-11: honor the page's filters for auth events too.
+                let filter = crate::data::audit::AuthEventFilter {
+                    actor_id: applied.actor_id,
+                    action: if applied.action.trim().is_empty() {
+                        None
+                    } else {
+                        Some(applied.action.clone())
+                    },
+                    from: crate::platform::clock::parse_date_start(&applied.from).ok(),
+                    to: crate::platform::clock::parse_date_end(&applied.to).ok(),
+                    limit: 200,
+                };
+                reports::auth_events(&actor, &db, &filter)
             })
             .await
             .unwrap_or_else(|error| {

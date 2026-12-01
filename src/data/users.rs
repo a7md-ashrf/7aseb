@@ -233,16 +233,21 @@ pub fn consume_recovery_code(conn: &Connection, code_id: i64, now: i64) -> AppRe
 pub struct Throttle {
     pub failed_count: i64,
     pub locked_until: Option<i64>,
+    pub last_attempt_at: i64,
 }
+
+/// Failed attempts older than this (while not locked) decay to zero (AUD-09).
+pub const THROTTLE_DECAY_MS: i64 = 15 * 60 * 1000;
 
 pub fn throttle(conn: &Connection, scope: &str) -> AppResult<Option<Throttle>> {
     conn.query_row(
-        "SELECT failed_count, locked_until FROM login_throttle WHERE username = ?1",
+        "SELECT failed_count, locked_until, last_attempt_at FROM login_throttle WHERE username = ?1",
         [scope],
         |row| {
             Ok(Throttle {
                 failed_count: row.get(0)?,
                 locked_until: row.get(1)?,
+                last_attempt_at: row.get(2)?,
             })
         },
     )
@@ -261,6 +266,11 @@ pub fn is_locked(conn: &Connection, scope: &str, now: i64) -> AppResult<bool> {
         }
         // Lockout expired: reset the consecutive counter.
         reset_throttle(conn, scope)?;
+    } else if state.failed_count > 0
+        && now.saturating_sub(state.last_attempt_at) > THROTTLE_DECAY_MS
+    {
+        // AUD-09: stale partial failures decay; `last_attempt_at` is read.
+        reset_throttle(conn, scope)?;
     }
     Ok(false)
 }
@@ -274,7 +284,19 @@ pub fn record_throttle_failure(
     lock_seconds: i64,
 ) -> AppResult<Option<i64>> {
     let existing = throttle(conn, scope)?;
-    let failed = existing.map(|t| t.failed_count).unwrap_or(0) + 1;
+    // AUD-09: a stale partial count (not locked, older than the decay window)
+    // restarts from zero.
+    let prior = match existing {
+        Some(t)
+            if t.locked_until.is_none()
+                && now.saturating_sub(t.last_attempt_at) > THROTTLE_DECAY_MS =>
+        {
+            0
+        }
+        Some(t) => t.failed_count,
+        None => 0,
+    };
+    let failed = prior + 1;
     let locked_until = if failed >= max_failures {
         Some(now + lock_seconds * 1000)
     } else {
@@ -297,4 +319,38 @@ pub fn reset_throttle(conn: &Connection, scope: &str) -> AppResult<()> {
     conn.execute("DELETE FROM login_throttle WHERE username = ?1", [scope])
         .map_err(AppError::from)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::db::Db;
+
+    // AUD-09: stale partial failures decay; `last_attempt_at` is read.
+    #[test]
+    fn throttle_failed_count_decays_after_window() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let now = 1_000_000_000_000i64;
+        // 4 failures recorded "long ago"
+        for _ in 0..4 {
+            record_throttle_failure(&conn, "login:u", now, 5, 300).unwrap();
+        }
+        let t = throttle(&conn, "login:u").unwrap().unwrap();
+        assert_eq!(t.failed_count, 4);
+        assert!(t.last_attempt_at > 0);
+        // still locked? no (4 < 5). But a 5th failure right after locks.
+        let locked = record_throttle_failure(&conn, "login:u", now + 1_000, 5, 300).unwrap();
+        assert!(locked.is_some());
+        reset_throttle(&conn, "login:u").unwrap();
+
+        // 4 failures long ago, then a fresh failure after decay window -> count=1
+        for _ in 0..4 {
+            record_throttle_failure(&conn, "login:u", now, 5, 300).unwrap();
+        }
+        let after =
+            record_throttle_failure(&conn, "login:u", now + THROTTLE_DECAY_MS + 1, 5, 300).unwrap();
+        assert!(after.is_none(), "stale count decayed, not locked");
+        assert_eq!(throttle(&conn, "login:u").unwrap().unwrap().failed_count, 1);
+    }
 }

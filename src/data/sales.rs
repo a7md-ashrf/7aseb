@@ -170,6 +170,8 @@ pub struct SaleFilter {
     pub payment: Option<PaymentMethod>,
     pub status: Option<SaleStatus>,
     pub query: Option<String>,
+    /// AUD-07: restrict to sales that are not fully refunded (refundable).
+    pub refundable_only: bool,
     pub limit: i64,
 }
 
@@ -202,8 +204,23 @@ pub fn list(conn: &Connection, filter: &SaleFilter) -> AppResult<Vec<Sale>> {
         sql.push_str(&format!(" AND s.status = ?{}", args.len()));
     }
     if let Some(query) = filter.query.as_ref().filter(|q| !q.trim().is_empty()) {
-        args.push(format!("%{}%", query.trim()).into());
-        sql.push_str(&format!(" AND s.receipt_no LIKE ?{}", args.len()));
+        // AUD-07: match receipt number, cashier name, or product name/SKU.
+        let like = format!("%{}%", query.trim());
+        args.push(like.clone().into());
+        args.push(like.clone().into());
+        args.push(like.clone().into());
+        args.push(like.into());
+        let n = args.len();
+        sql.push_str(&format!(
+            " AND (s.receipt_no LIKE ?{} OR u.display_name LIKE ?{}               OR EXISTS (SELECT 1 FROM sale_items si WHERE si.sale_id = s.id                          AND (si.name_snapshot LIKE ?{} OR si.sku_snapshot LIKE ?{})))",
+            n - 3,
+            n - 2,
+            n - 1,
+            n
+        ));
+    }
+    if filter.refundable_only {
+        sql.push_str(" AND s.status <> 'fully_refunded'");
     }
     args.push(filter.limit.clamp(1, 2000).into());
     sql.push_str(&format!(
@@ -247,13 +264,28 @@ pub fn apply_refund(
     Ok(())
 }
 
-pub fn range_totals(conn: &Connection, from: i64, to: i64) -> AppResult<(i64, i64, i64, i64)> {
+pub fn range_totals(
+    conn: &Connection,
+    from: i64,
+    to: i64,
+    cashier_id: Option<i64>,
+) -> AppResult<(i64, i64, i64, i64)> {
+    // `SUM` overflows i64 -> SQLite "integer overflow" -> error.numeric_overflow.
+    let (cashier_clause, params): (&str, Vec<rusqlite::types::Value>) = match cashier_id {
+        Some(id) => (
+            " AND s.cashier_id = ?3",
+            vec![from.into(), to.into(), id.into()],
+        ),
+        None => ("", vec![from.into(), to.into()]),
+    };
     conn.query_row(
-        "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0),
-                COALESCE(CAST(SUM(tax_total_minor) AS INTEGER), 0),
-                COALESCE(CAST(SUM(discount_total_minor) AS INTEGER), 0)
-         FROM sales WHERE created_at >= ?1 AND created_at < ?2",
-        params![from, to],
+        &format!(
+            "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0),
+                    COALESCE(CAST(SUM(tax_total_minor) AS INTEGER), 0),
+                    COALESCE(CAST(SUM(discount_total_minor) AS INTEGER), 0)
+             FROM sales s WHERE s.created_at >= ?1 AND s.created_at < ?2{cashier_clause}"
+        ),
+        rusqlite::params_from_iter(params.iter()),
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )
     .map_err(AppError::from)
@@ -262,37 +294,131 @@ pub fn range_totals(conn: &Connection, from: i64, to: i64) -> AppResult<(i64, i6
 /// Net sales and net tax for a date range: sale lines minus everything already
 /// refunded. `range_totals` deliberately reports gross sales + refunds
 /// separately; this provides the reconciled net figures.
-pub fn net_totals(conn: &Connection, from: i64, to: i64) -> AppResult<(i64, i64)> {
-    conn.query_row(
-        "SELECT COALESCE(CAST(SUM(si.final_amount_minor - si.refunded_amount_minor) AS INTEGER), 0),
-                COALESCE(CAST(SUM(
-                    CASE WHEN si.refunded_quantity >= si.quantity THEN 0
-                    ELSE (si.tax_minor * (si.quantity - si.refunded_quantity)
-                          + (si.quantity / 2)) / si.quantity
-                    END
-                ) AS INTEGER), 0)
+/// `cashier_id`, when set, restricts to sales made by that user.
+///
+/// Aggregated in Rust with `i128` checked math (AUD-05): SQLite would silently
+/// promote `tax_minor * kept` overflow to REAL and clamp `CAST(... AS INTEGER)`
+/// to `i64::MAX`. Overflow -> `error.numeric_overflow`.
+pub fn net_totals(
+    conn: &Connection,
+    from: i64,
+    to: i64,
+    cashier_id: Option<i64>,
+) -> AppResult<(i64, i64)> {
+    let (cashier_clause, params): (&str, Vec<rusqlite::types::Value>) = match cashier_id {
+        Some(id) => (
+            " AND s.cashier_id = ?3",
+            vec![from.into(), to.into(), id.into()],
+        ),
+        None => ("", vec![from.into(), to.into()]),
+    };
+    let sql = format!(
+        "SELECT si.final_amount_minor, si.refunded_amount_minor, si.tax_minor,
+                si.quantity, si.refunded_quantity
          FROM sale_items si JOIN sales s ON s.id = si.sale_id
-         WHERE s.created_at >= ?1 AND s.created_at < ?2",
-        params![from, to],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
-    .map_err(AppError::from)
+         WHERE s.created_at >= ?1 AND s.created_at < ?2{cashier_clause}"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
+    let rows = stmt
+        .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })
+        .map_err(AppError::from)?;
+
+    let mut net: i128 = 0;
+    let mut net_tax: i128 = 0;
+    for row in rows {
+        let (final_amount, refunded_amount, tax, quantity, refunded_quantity) =
+            row.map_err(AppError::from)?;
+        net += final_amount as i128 - refunded_amount as i128;
+        if refunded_quantity < quantity && quantity > 0 {
+            let kept = quantity as i128 - refunded_quantity as i128;
+            // Original SQL rounding: (tax * kept + quantity / 2) / quantity.
+            net_tax += (tax as i128 * kept + quantity as i128 / 2) / quantity as i128;
+        }
+    }
+    Ok((i128_to_i64(net)?, i128_to_i64(net_tax)?))
 }
 
-pub fn profit_range(conn: &Connection, from: i64, to: i64) -> AppResult<i64> {
-    conn.query_row(
-        "SELECT COALESCE(CAST(SUM(
-            CASE
-                WHEN si.refunded_quantity >= si.quantity THEN 0
-                ELSE (si.final_amount_minor - si.refunded_amount_minor)
-                     - (((si.tax_minor * (si.quantity - si.refunded_quantity)) + (si.quantity / 2)) / si.quantity)
-                     - ((si.quantity - si.refunded_quantity) * si.cost_snapshot_minor)
-            END
-         ) AS INTEGER), 0)
+/// Profit for a date range, aggregated in Rust with `i128` checked math
+/// (AUD-05). `cashier_id`, when set, restricts to sales made by that user.
+pub fn profit_range(
+    conn: &Connection,
+    from: i64,
+    to: i64,
+    cashier_id: Option<i64>,
+) -> AppResult<i64> {
+    let (cashier_clause, params): (&str, Vec<rusqlite::types::Value>) = match cashier_id {
+        Some(id) => (
+            " AND s.cashier_id = ?3",
+            vec![from.into(), to.into(), id.into()],
+        ),
+        None => ("", vec![from.into(), to.into()]),
+    };
+    let sql = format!(
+        "SELECT si.final_amount_minor, si.refunded_amount_minor, si.tax_minor,
+                si.quantity, si.refunded_quantity, si.cost_snapshot_minor
          FROM sale_items si JOIN sales s ON s.id = si.sale_id
-         WHERE s.created_at >= ?1 AND s.created_at < ?2",
-        params![from, to],
-        |row| row.get(0),
-    )
-    .map_err(AppError::from)
+         WHERE s.created_at >= ?1 AND s.created_at < ?2{cashier_clause}"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
+    let rows = stmt
+        .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
+            ))
+        })
+        .map_err(AppError::from)?;
+
+    let mut profit: i128 = 0;
+    for row in rows {
+        let (final_amount, refunded_amount, tax, quantity, refunded_quantity, cost) =
+            row.map_err(AppError::from)?;
+        if refunded_quantity >= quantity {
+            continue;
+        }
+        let kept = quantity as i128 - refunded_quantity as i128;
+        let kept_tax = if quantity > 0 {
+            (tax as i128 * kept + quantity as i128 / 2) / quantity as i128
+        } else {
+            0
+        };
+        profit += (final_amount as i128 - refunded_amount as i128) - kept_tax - kept * cost as i128;
+    }
+    i128_to_i64(profit)
+}
+
+/// Checked `i128` -> `i64` narrowing; overflow -> `error.numeric_overflow`.
+fn i128_to_i64(value: i128) -> AppResult<i64> {
+    i64::try_from(value).map_err(|_| AppError::new("error.numeric_overflow"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // AUD-05: i128 -> i64 narrowing rejects overflow instead of clamping.
+    #[test]
+    fn i128_to_i64_rejects_overflow() {
+        assert_eq!(i128_to_i64(0).unwrap(), 0);
+        assert_eq!(i128_to_i64(i64::MAX as i128).unwrap(), i64::MAX);
+        assert_eq!(i128_to_i64(i64::MIN as i128).unwrap(), i64::MIN);
+        assert!(i128_to_i64(i64::MAX as i128 + 1).is_err());
+        assert!(i128_to_i64(i64::MIN as i128 - 1).is_err());
+        assert_eq!(
+            i128_to_i64(i64::MAX as i128 + 1).unwrap_err().key,
+            "error.numeric_overflow"
+        );
+    }
 }

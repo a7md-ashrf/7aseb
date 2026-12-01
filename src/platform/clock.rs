@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use chrono::{Local, TimeZone, Utc};
@@ -8,7 +8,7 @@ use crate::domain::errors::{err_detail, AppResult};
 /// Wall/steady-time pair captured on first use. It lets the app notice a
 /// forward wall-clock jump *while it is running*, which `last_seen_at` cannot
 /// distinguish from ordinary elapsed time between launches.
-static SESSION_ANCHOR: OnceLock<(Instant, i64)> = OnceLock::new();
+static SESSION_ANCHOR: OnceLock<Mutex<(Instant, i64)>> = OnceLock::new();
 
 /// Current UTC time in milliseconds.
 pub fn now_ms() -> i64 {
@@ -76,11 +76,17 @@ pub fn detect_clock_anomaly(last_seen: Option<i64>, now: i64) -> Option<String> 
 /// description when wall time jumps more than 5 minutes in either direction
 /// during a running session. Audit-only: throttles still use wall time.
 pub fn detect_session_clock_jump(now: i64) -> Option<String> {
-    let (started, wall_at_start) = SESSION_ANCHOR.get_or_init(|| (Instant::now(), now));
+    let anchor = SESSION_ANCHOR.get_or_init(|| Mutex::new((Instant::now(), now)));
+    let mut guard = anchor.lock().ok()?;
+    let (started, wall_at_start) = *guard;
     let elapsed_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     let expected = wall_at_start.saturating_add(elapsed_ms);
     let delta = now.saturating_sub(expected);
     if delta.unsigned_abs() > 5 * 60 * 1000 {
+        // AUD-12: re-anchor so a sleep-induced wall/steady divergence on macOS
+        // (`mach_absolute_time` pauses during sleep) logs once, not on every
+        // tick, and doesn't cascade. Audit-only; throttles still use wall time.
+        *guard = (Instant::now(), now);
         Some(format!(
             "wall clock jumped {} ms relative to the steady clock during this session",
             delta

@@ -164,10 +164,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
             return;
         };
         let value = search.read().trim().to_string();
-        if value.is_empty() {
-            search_results.set(Vec::new());
-            return;
-        }
+        // AUD-07: blank query lists recent refundable sales (receiptless).
         searching.set(true);
         match returns::search_sales(&actor, &services().db, &value) {
             Ok(list) => {
@@ -571,7 +568,10 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                         }
                     }
                 }
-                p { class: "muted small", "{tr(\"card_refund_note\")}" }
+                // Card-refund note only applies to card sales (AUD-08).
+                if current_sale.as_ref().is_some_and(|d| d.sale.payment_method == PaymentMethod::Card) {
+                    p { class: "muted small", "{tr(\"card_refund_note\")}" }
+                }
             }
         }
 

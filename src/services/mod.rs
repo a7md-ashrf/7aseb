@@ -139,30 +139,18 @@ impl Services {
             tracing::warn!(detail = %anomaly, "clock anomaly detected");
         }
 
+        // close_stale writes `shift_auto_closed` audit rows inside its txn.
         let closed = db.txn(|tx| crate::data::shifts::close_stale(tx, now))?;
         if !closed.is_empty() {
-            let conn = db.lock()?;
-            for shift in &closed {
-                audit_repo::log(
-                    &conn,
-                    Some(shift.user_id),
-                    "shift_auto_closed",
-                    "shift",
-                    Some(&shift.id.to_string()),
-                    Some(serde_json::json!({"reason": "app_restarted"})),
-                    Some(shift.id),
-                    now,
-                )?;
-            }
             tracing::warn!(count = closed.len(), "closed stale shifts");
         }
 
-        let ledger_mismatches = {
-            let conn = db.lock()?;
-            let mismatches = crate::data::stock::ledger_mismatches(&conn)?;
+        // AUD-12: read + audit `ledger_mismatch` in one transaction.
+        let ledger_mismatches = db.txn(|tx| {
+            let mismatches = crate::data::stock::ledger_mismatches(tx)?;
             for mismatch in &mismatches {
                 audit_repo::log(
-                    &conn,
+                    tx,
                     None,
                     "ledger_mismatch",
                     "product",
@@ -176,8 +164,8 @@ impl Services {
                     now,
                 )?;
             }
-            mismatches
-        };
+            Ok(mismatches)
+        })?;
 
         let dev_seed = std::env::var("HASEB_DEV_SEED")
             .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
@@ -188,6 +176,7 @@ impl Services {
             tracing::warn!("HASEB_DEV_SEED ignored in release build");
         }
 
+        // AUD-12: `settings::load` runs once.
         let settings = settings::load(&db)?;
         match backup::auto_daily(&db, &settings, &paths) {
             Ok(Some(path)) => tracing::info!(path = %path.display(), "daily backup created"),
@@ -199,7 +188,6 @@ impl Services {
             let conn = db.lock()?;
             crate::data::users::count_users(&conn)? > 0
         };
-        let settings = settings::load(&db)?;
 
         tracing::info!(
             schema = %db.schema_version()?,
@@ -288,13 +276,29 @@ fn build_hasher(db: &Db) -> AppResult<PasswordHasher> {
 
     match marker.as_deref() {
         None => {
-            let pepper = match &env_pepper {
-                Some(value) => decode_pepper(value)?,
-                None => None,
+            // AUD-12: a restored DB missing `app_meta.password_pepper_enabled`
+            // must not silently rebind peppered hashing onto un-peppered
+            // existing password hashes. Only a fresh (empty-`users`) DB may
+            // adopt `HASEB_PASSWORD_PEPPER`.
+            let has_existing_users = {
+                let conn = db.lock()?;
+                crate::data::users::count_users(&conn)? > 0
             };
-            let enabled = if pepper.is_some() { "1" } else { "0" };
-            db.meta_set("password_pepper_enabled", enabled)?;
-            Ok(PasswordHasher::new(pepper))
+            if env_pepper.is_some() && has_existing_users {
+                tracing::warn!(
+                    "HASEB_PASSWORD_PEPPER is set but this database has no pepper marker and existing users; not rebinding to peppered hashing"
+                );
+                db.meta_set("password_pepper_enabled", "0")?;
+                Ok(PasswordHasher::new(None))
+            } else {
+                let pepper = match &env_pepper {
+                    Some(value) => decode_pepper(value)?,
+                    None => None,
+                };
+                let enabled = if pepper.is_some() { "1" } else { "0" };
+                db.meta_set("password_pepper_enabled", enabled)?;
+                Ok(PasswordHasher::new(pepper))
+            }
         }
         Some("1") => {
             let Some(value) = &env_pepper else {

@@ -27,6 +27,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0005_cleanup_and_invariants",
         include_str!("migrations/0005_cleanup_and_invariants.sql"),
     ),
+    (
+        "0006_schema_invariants",
+        include_str!("migrations/0006_schema_invariants.sql"),
+    ),
 ];
 
 /// Thread-safe handle to the single local SQLite connection.
@@ -268,6 +272,21 @@ fn ensure_supported_schema_versions(applied: &HashSet<String>) -> AppResult<()> 
     Ok(())
 }
 
+/// AUD-04: an empty `schema_migrations` table alongside an existing schema
+/// (e.g. `users`) would make `migrate` re-apply `0001_init.sql`. Reject it.
+fn reject_empty_applied_on_existing_schema(
+    conn: &Connection,
+    applied: &HashSet<String>,
+) -> AppResult<()> {
+    if applied.is_empty() && table_exists(conn, "users")? {
+        return Err(err_detail(
+            "error.schema_unsupported",
+            "empty schema_migrations on existing schema",
+        ));
+    }
+    Ok(())
+}
+
 fn pending_migrations(conn: &Connection) -> AppResult<Vec<&'static str>> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -278,6 +297,7 @@ fn pending_migrations(conn: &Connection) -> AppResult<Vec<&'static str>> {
     .map_err(AppError::from)?;
     let applied = applied_schema_versions(conn)?;
     ensure_supported_schema_versions(&applied)?;
+    reject_empty_applied_on_existing_schema(conn, &applied)?;
     Ok(MIGRATIONS
         .iter()
         .filter(|(version, _)| !applied.contains(*version))
@@ -296,6 +316,7 @@ fn migrate(conn: &Connection) -> AppResult<()> {
 
     let applied = applied_schema_versions(conn)?;
     ensure_supported_schema_versions(&applied)?;
+    reject_empty_applied_on_existing_schema(conn, &applied)?;
 
     for (version, sql) in MIGRATIONS {
         if applied.contains(*version) {
@@ -331,11 +352,31 @@ fn migrate(conn: &Connection) -> AppResult<()> {
 /// restored/legacy database may contain old inconsistencies that should be
 /// surfaced and repaired, not made invisible.
 pub fn check_app_invariants(conn: &Connection) -> AppResult<Vec<String>> {
-    let checks: [(&str, &str); 5] = [
+    let checks: [(&str, &str); 9] = [
         (
             "refund_exceeds_sale_line",
             "SELECT COUNT(*) FROM sale_items
              WHERE refunded_quantity > quantity OR refunded_amount_minor > final_amount_minor",
+        ),
+        // AUD/schema: refunded_* must match SUM(return_items).
+        (
+            "refunded_quantity_mismatch",
+            "SELECT COUNT(*) FROM sale_items si WHERE si.refunded_quantity <>
+             COALESCE((SELECT SUM(quantity) FROM return_items ri WHERE ri.sale_item_id = si.id), 0)",
+        ),
+        (
+            "refunded_amount_mismatch",
+            "SELECT COUNT(*) FROM sale_items si WHERE si.refunded_amount_minor <>
+             COALESCE((SELECT SUM(refund_amount_minor) FROM return_items ri WHERE ri.sale_item_id = si.id), 0)",
+        ),
+        // closed shifts need an end time at/after start
+        (
+            "closed_shift_without_end",
+            "SELECT COUNT(*) FROM shifts WHERE is_open = 0 AND ended_at IS NULL",
+        ),
+        (
+            "shift_end_before_start",
+            "SELECT COUNT(*) FROM shifts WHERE ended_at IS NOT NULL AND ended_at < started_at",
         ),
         (
             "return_total_mismatch",
@@ -381,7 +422,8 @@ fn quick_check(conn: &Connection) -> AppResult<()> {
 
 fn create_pre_migration_backup(conn: &Connection, dir: &Path) -> AppResult<()> {
     std::fs::create_dir_all(dir)?;
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    // AUD-12: millisecond timestamp avoids 1-second collisions.
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S%.3f");
     let dest = dir.join(format!("pre-migration-{stamp}.sqlite3"));
     let mut target = Connection::open(&dest).map_err(AppError::from)?;
     {
@@ -389,6 +431,12 @@ fn create_pre_migration_backup(conn: &Connection, dir: &Path) -> AppResult<()> {
         backup
             .run_to_completion(50, Duration::from_millis(20), None)
             .map_err(AppError::from)?;
+    }
+    // Backups contain password hashes; never leave readable by other local users.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
     }
     tracing::info!(path = %dest.display(), "created pre-migration backup");
     Ok(())
@@ -450,7 +498,15 @@ pub fn validate_backup_file(path: &Path) -> AppResult<()> {
             ));
         }
     }
-    ensure_supported_schema_versions(&applied_schema_versions(&conn)?)?;
+    let applied = applied_schema_versions(&conn)?;
+    // AUD-04: reject empty `schema_migrations` alongside existing tables.
+    if applied.is_empty() {
+        return Err(err_detail(
+            "error.schema_unsupported",
+            "empty schema_migrations on existing schema",
+        ));
+    }
+    ensure_supported_schema_versions(&applied)?;
     Ok(())
 }
 
@@ -547,6 +603,29 @@ mod tests {
         assert_eq!(
             validate_backup_file(&path).unwrap_err().key,
             "error.backup_invalid"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    // AUD-04: empty schema_migrations alongside existing tables is rejected.
+    #[test]
+    fn backup_rejects_empty_schema_migrations() {
+        let db = test_db();
+        let dir = PathBuf::from("target");
+        let path = dir.join(format!(
+            "schema-empty-migrations-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        db.backup_to(&path).unwrap();
+        validate_backup_file(&path).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute("DELETE FROM schema_migrations", []).unwrap();
+        }
+        assert_eq!(
+            validate_backup_file(&path).unwrap_err().key,
+            "error.schema_unsupported"
         );
         let _ = std::fs::remove_file(&path);
     }

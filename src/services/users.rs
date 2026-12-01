@@ -150,34 +150,3 @@ pub fn set_active(actor: &Actor, db: &Db, user_id: i64, active: bool) -> AppResu
         Ok(())
     })
 }
-
-pub fn force_logout(actor: &Actor, db: &Db, user_id: i64) -> AppResult<bool> {
-    require_active_user(db, actor)?;
-    if actor.user_id == user_id {
-        return Err(AppError::new("error.self_deactivate"));
-    }
-    let now = now_ms();
-    db.txn(|tx| {
-        let target =
-            users::find_by_id(tx, user_id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
-        let closed = close_user_shift(
-            tx,
-            user_id,
-            actor.user_id,
-            END_REASON_FORCED,
-            "أُنهيت الوردية قسرياً",
-            now,
-        )?;
-        audit::log(
-            tx,
-            Some(actor.user_id),
-            "force_logout",
-            "user",
-            Some(&user_id.to_string()),
-            Some(serde_json::json!({"username": target.username, "closed_shift": closed})),
-            actor.shift_id,
-            now,
-        )?;
-        Ok(closed.is_some())
-    })
-}
