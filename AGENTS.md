@@ -1,8 +1,8 @@
 ## Skills
 Project skills live in .opencode/skills/. Load them with the skill tool:
 - smart-agent-workflow: use for every non-trivial task (plan, implement, verify, review diff).
-- token-economy: use on every task; search before reading, filter command output, keep replies short.
-Always record new conventions and commands here, and decisions and remaining work in TASKS.md.
+- Read `docs/7aseb-documentation-entry-point.md` first in every new session, then follow its task-to-document routing table.
+Always record new conventions and commands here, and decisions and remaining work in `docs/7aseb-design-decisions-known-issues-and-remaining-work.md`.
 
 ## Verification & Gotchas
 - **Numeric aggregation:** SQLite `SUM(a*b)` silently clamps on overflow; `sales::{net_totals,profit_range}` + `products::valuation` aggregate i64 in Rust `i128` checked → `error.numeric_overflow`. SQLite `integer overflow` maps to `error.numeric_overflow` in `AppError::from`. Schema trigger aborts map to stable `error.*` keys.
