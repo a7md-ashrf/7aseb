@@ -1,0 +1,40 @@
+name: Release Windows
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Dioxus CLI
+        run: cargo install dioxus-cli --version 0.7.10 --locked
+      - name: Bundle desktop app
+        run: dx bundle --release --platform desktop
+      - name: Package unsigned Windows bundle
+        shell: pwsh
+        run: |
+          $bundle = Get-ChildItem -Path target\dx -Recurse -Directory -Filter bundle | Select-Object -First 1
+          if (-not $bundle) { throw "No Dioxus bundle directory found under target\dx" }
+          Compress-Archive -Path "$($bundle.FullName)\*" -DestinationPath 7aseb-windows-unsigned.zip -Force
+          Get-Item 7aseb-windows-unsigned.zip | Format-List Name, Length
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 7aseb-windows-unsigned
+          path: 7aseb-windows-unsigned.zip
+          if-no-files-found: error
+      - name: Attach bundle to GitHub Release
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" 7aseb-windows-unsigned.zip --clobber
