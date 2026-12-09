@@ -22,7 +22,7 @@ jobs:
       - name: Package unsigned Windows bundle
         shell: pwsh
         run: |
-          $bundle = Get-ChildItem -Path target\dx -Recurse -Directory -Filter bundle | Select-Object -First 1
+          $bundle = Get-ChildItem -Path target\dx/haseb.exe -Recurse -Directory -Filter bundle | Select-Object -First 1
           if (-not $bundle) { throw "No Dioxus bundle directory found under target\dx" }
           Compress-Archive -Path "$($bundle.FullName)\*" -DestinationPath 7aseb-windows-unsigned.zip -Force
           Get-Item 7aseb-windows-unsigned.zip | Format-List Name, Length
