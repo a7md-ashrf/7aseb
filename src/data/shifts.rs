@@ -87,14 +87,17 @@ pub fn compute_expected_cash(conn: &Connection, shift_id: i64) -> AppResult<i64>
         .map_err(AppError::from)?;
     let cash_refunds: i64 = conn
         .query_row(
-            "SELECT COALESCE(CAST(SUM(total_minor) AS INTEGER), 0) FROM returns
-             WHERE shift_id = ?1 AND payment_method = 'cash'",
+            "SELECT COALESCE(CAST(SUM(rs.amount_minor) AS INTEGER), 0)
+             FROM return_settlements rs JOIN returns r ON r.id = rs.return_id
+             WHERE r.shift_id = ?1 AND rs.kind = 'cash'",
             [shift_id],
             |row| row.get(0),
         )
         .map_err(AppError::from)?;
+    let (cash_collections, _) = crate::data::debts::collections_for_shift(conn, shift_id)?;
     opening
         .checked_add(cash_sales)
+        .and_then(|value| value.checked_add(cash_collections))
         .and_then(|value| value.checked_sub(cash_refunds))
         .ok_or_else(|| AppError::new("error.numeric_overflow"))
 }
@@ -220,28 +223,49 @@ pub fn list_for_user(
 }
 
 pub fn summary(conn: &Connection, shift: Shift) -> AppResult<ShiftSummary> {
-    let (sales_count, gross, cash_sales, card_sales): (i64, i64, i64, i64) = conn
+    let (sales_count, gross, cash_sales, card_sales, credit_sales): (i64, i64, i64, i64, i64) = conn
         .query_row(
             "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0),
                     COALESCE(CAST(SUM(CASE WHEN payment_method='cash' THEN total_minor ELSE 0 END) AS INTEGER), 0),
-                    COALESCE(CAST(SUM(CASE WHEN payment_method='card' THEN total_minor ELSE 0 END) AS INTEGER), 0)
+                    COALESCE(CAST(SUM(CASE WHEN payment_method='card' THEN total_minor ELSE 0 END) AS INTEGER), 0),
+                    COALESCE(CAST(SUM(CASE WHEN payment_method='credit' THEN total_minor ELSE 0 END) AS INTEGER), 0)
              FROM sales WHERE shift_id = ?1",
             [shift.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .map_err(AppError::from)?;
-    let (refunds_count, refunds_total, cash_refunds): (i64, i64, i64) = conn
+    let (refunds_count, refunds_total): (i64, i64) = conn
         .query_row(
-            "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0),
-                    COALESCE(CAST(SUM(CASE WHEN payment_method='cash' THEN total_minor ELSE 0 END) AS INTEGER), 0)
+            "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0)
              FROM returns WHERE shift_id = ?1",
             [shift.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(AppError::from)?;
+    let cash_refunds: i64 = conn
+        .query_row(
+            "SELECT COALESCE(CAST(SUM(rs.amount_minor) AS INTEGER), 0)
+             FROM return_settlements rs JOIN returns r ON r.id = rs.return_id
+             WHERE r.shift_id = ?1 AND rs.kind = 'cash'",
+            [shift.id],
+            |row| row.get(0),
+        )
+        .map_err(AppError::from)?;
+    let debt_return_reductions: i64 = conn
+        .query_row(
+            "SELECT COALESCE(CAST(SUM(rs.amount_minor) AS INTEGER), 0)
+             FROM return_settlements rs JOIN returns r ON r.id = rs.return_id
+             WHERE r.shift_id = ?1 AND rs.kind = 'debt_reduction'",
+            [shift.id],
+            |row| row.get(0),
+        )
+        .map_err(AppError::from)?;
+    let (debt_cash_collections, debt_card_collections) =
+        crate::data::debts::collections_for_shift(conn, shift.id)?;
     let recomputed_expected = shift
         .opening_float_minor
         .checked_add(cash_sales)
+        .and_then(|value| value.checked_add(debt_cash_collections))
         .and_then(|value| value.checked_sub(cash_refunds))
         .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
     // Closed shifts keep the values recorded at close time. Recomputing them
@@ -270,6 +294,10 @@ pub fn summary(conn: &Connection, shift: Shift) -> AppResult<ShiftSummary> {
         sales_gross_minor: gross,
         cash_sales_minor: cash_sales,
         card_sales_minor: card_sales,
+        credit_sales_minor: credit_sales,
+        debt_cash_collections_minor: debt_cash_collections,
+        debt_card_collections_minor: debt_card_collections,
+        debt_return_reductions_minor: debt_return_reductions,
         refunds_count,
         refunds_total_minor: refunds_total,
         cash_refunds_minor: cash_refunds,

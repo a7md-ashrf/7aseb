@@ -180,40 +180,75 @@ pub fn search_for_sale(conn: &Connection, query: &str, limit: i64) -> AppResult<
 }
 
 pub fn exists_sku(conn: &Connection, sku: &str, except_id: Option<i64>) -> AppResult<bool> {
-    let count: i64 = conn
+    let current: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM products WHERE sku = ?1 AND (?2 IS NULL OR id <> ?2)",
             params![sku, except_id],
             |row| row.get(0),
         )
         .map_err(AppError::from)?;
-    Ok(count > 0)
+    let historical: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM product_tombstones WHERE sku = ?1",
+            [sku],
+            |row| row.get(0),
+        )
+        .map_err(AppError::from)?;
+    Ok(current + historical > 0)
 }
 
 pub fn exists_barcode(conn: &Connection, barcode: &str, except_id: Option<i64>) -> AppResult<bool> {
-    let count: i64 = conn
+    let current: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM products WHERE barcode = ?1 AND (?2 IS NULL OR id <> ?2)",
             params![barcode, except_id],
             |row| row.get(0),
         )
         .map_err(AppError::from)?;
-    Ok(count > 0)
+    let historical: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM product_tombstones WHERE barcode = ?1",
+            [barcode],
+            |row| row.get(0),
+        )
+        .map_err(AppError::from)?;
+    Ok(current + historical > 0)
+}
+
+pub fn next_product_id(conn: &Connection) -> AppResult<i64> {
+    conn.query_row(
+        "UPDATE product_identity_sequence
+         SET last_id = MAX(
+             last_id + 1,
+             (SELECT COALESCE(MAX(id), 0) + 1 FROM products),
+             (SELECT COALESCE(MAX(original_product_id), 0) + 1 FROM product_tombstones)
+         )
+         WHERE singleton = 1 RETURNING last_id",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(AppError::from)
 }
 
 pub fn next_sku(conn: &Connection) -> AppResult<String> {
-    let max_id: i64 = conn
-        .query_row("SELECT COALESCE(MAX(id), 0) FROM products", [], |row| {
-            row.get(0)
-        })
+    let last_id: i64 = conn
+        .query_row(
+            "SELECT last_id FROM product_identity_sequence WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
         .map_err(AppError::from)?;
-    let mut next = max_id + 1;
+    let mut next = last_id
+        .checked_add(1)
+        .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
     loop {
         let candidate = format!("P{next:06}");
         if !exists_sku(conn, &candidate, None)? {
             return Ok(candidate);
         }
-        next += 1;
+        next = next
+            .checked_add(1)
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
     }
 }
 
@@ -233,13 +268,15 @@ pub struct NewProductRow<'a> {
 }
 
 pub fn insert(conn: &Connection, p: NewProductRow<'_>, now: i64) -> AppResult<i64> {
+    let id = next_product_id(conn)?;
     conn.execute(
         "INSERT INTO products(
-            sku, barcode, name, description, category_id, price_minor,
+            id, sku, barcode, name, description, category_id, price_minor,
             discount_price_minor, cost_minor, stock_qty, reorder_level, is_active,
             search_text, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)",
         params![
+            id,
             p.sku,
             p.barcode,
             p.name,
@@ -256,7 +293,7 @@ pub fn insert(conn: &Connection, p: NewProductRow<'_>, now: i64) -> AppResult<i6
         ],
     )
     .map_err(AppError::from)?;
-    Ok(conn.last_insert_rowid())
+    Ok(id)
 }
 
 pub fn update(
@@ -430,6 +467,54 @@ pub fn image_data_urls(conn: &Connection, product_ids: &[i64]) -> AppResult<Hash
         map.insert(id, crate::platform::images::data_url(&mime, &bytes));
     }
     Ok(map)
+}
+
+pub fn delete_image(conn: &Connection, product_id: i64) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM product_images WHERE product_id = ?1",
+        [product_id],
+    )
+    .map_err(AppError::from)?;
+    Ok(())
+}
+
+pub fn insert_tombstone(
+    conn: &Connection,
+    product: &Product,
+    deleted_by: i64,
+    now: i64,
+    reason: &str,
+    deletion_movement_id: Option<i64>,
+) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO product_tombstones(
+            original_product_id, sku, barcode, name, deleted_by, deleted_at,
+            reason, stock_at_deletion, deletion_movement_id
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            product.id,
+            product.sku,
+            product.barcode,
+            product.name,
+            deleted_by,
+            now,
+            reason,
+            product.stock_qty,
+            deletion_movement_id
+        ],
+    )
+    .map_err(AppError::from)?;
+    Ok(())
+}
+
+pub fn delete_product_row(conn: &Connection, product_id: i64) -> AppResult<()> {
+    let changed = conn
+        .execute("DELETE FROM products WHERE id = ?1", [product_id])
+        .map_err(AppError::from)?;
+    if changed != 1 {
+        return Err(AppError::new("error.product_missing"));
+    }
+    Ok(())
 }
 
 pub fn low_stock(conn: &Connection, limit: i64) -> AppResult<Vec<Product>> {

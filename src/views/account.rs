@@ -114,22 +114,24 @@ pub fn AccountPage() -> Element {
                             event.prevent_default();
                             save(());
                         },
-                        div { class: "grid two-col tight",
-                            label { class: "field",
-                                span { "{tr(\"username\")}" }
-                                input {
-                                    r#type: "text",
-                                    dir: "ltr",
-                                    value: "{new_username}",
-                                    oninput: move |event| new_username.set(event.value()),
+                        if state.is_admin() {
+                            div { class: "grid two-col tight",
+                                label { class: "field",
+                                    span { "{tr(\"username\")}" }
+                                    input {
+                                        r#type: "text",
+                                        dir: "ltr",
+                                        value: "{new_username}",
+                                        oninput: move |event| new_username.set(event.value()),
+                                    }
                                 }
-                            }
-                            label { class: "field",
-                                span { "{tr(\"display_name\")}" }
-                                input {
-                                    r#type: "text",
-                                    value: "{new_display_name}",
-                                    oninput: move |event| new_display_name.set(event.value()),
+                                label { class: "field",
+                                    span { "{tr(\"display_name\")}" }
+                                    input {
+                                        r#type: "text",
+                                        value: "{new_display_name}",
+                                        oninput: move |event| new_display_name.set(event.value()),
+                                    }
                                 }
                             }
                         }

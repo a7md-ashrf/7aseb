@@ -51,7 +51,7 @@ pub fn create_backup(
     // AUD-12: backups contain all user Argon2id hashes; a manual backup
     // (`actor = Some`) requires an active user. Startup `auto_daily` passes None.
     if let Some(id) = actor {
-        crate::services::users::require_active_user(db, &Actor::new(id, None))?;
+        crate::services::users::require_admin_db(db, &Actor::new(id, None))?;
     }
     let dir = backup_dir(settings, paths);
     ensure_dir(&dir)?;
@@ -305,7 +305,7 @@ pub fn restore(
     backup_path: &Path,
     current_password: &str,
 ) -> AppResult<PathBuf> {
-    crate::services::users::require_active_user(db, actor)?;
+    crate::services::users::require_admin_db(db, actor)?;
     crate::services::auth::require_current_password(db, hasher, actor.user_id, current_password)?;
     db_mod::validate_backup_file(backup_path)?;
     if backup_requires_pepper(backup_path)? {

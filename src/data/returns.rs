@@ -1,7 +1,9 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::errors::{AppError, AppResult};
-use crate::domain::returns::{Return, ReturnDetail, ReturnItem};
+use crate::domain::returns::{
+    Return, ReturnDetail, ReturnItem, ReturnSettlement, ReturnSettlementKind,
+};
 use crate::domain::sale::PaymentMethod;
 
 const RETURN_COLUMNS: &str = "r.id, r.return_no, r.sale_id, s.receipt_no, r.shift_id,
@@ -19,7 +21,16 @@ fn map_return(row: &rusqlite::Row<'_>) -> rusqlite::Result<Return> {
         processed_by_name: row.get(6)?,
         reason: row.get(7)?,
         total_minor: row.get(8)?,
-        payment_method: PaymentMethod::parse(&row.get::<_, String>(9)?),
+        payment_method: PaymentMethod::parse(&row.get::<_, String>(9)?).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                9,
+                rusqlite::types::Type::Text,
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "invalid return payment method",
+                )),
+            )
+        })?,
         note: row.get(10)?,
         created_at: row.get(11)?,
     })
@@ -93,7 +104,7 @@ pub fn find_by_id(conn: &Connection, id: i64) -> AppResult<Option<Return>> {
 pub fn items(conn: &Connection, return_id: i64) -> AppResult<Vec<ReturnItem>> {
     let mut stmt = conn
         .prepare(
-            "SELECT ri.id, ri.return_id, ri.sale_item_id, si.product_id, si.name_snapshot,
+            "SELECT ri.id, ri.return_id, ri.sale_item_id, si.original_product_id, si.name_snapshot,
                     ri.quantity, ri.refund_amount_minor
              FROM return_items ri JOIN sale_items si ON si.id = ri.sale_item_id
              WHERE ri.return_id = ?1 ORDER BY ri.id",
@@ -120,7 +131,63 @@ pub fn detail(conn: &Connection, id: i64) -> AppResult<Option<ReturnDetail>> {
         return Ok(None);
     };
     let items = items(conn, id)?;
-    Ok(Some(ReturnDetail { ret, items }))
+    let settlements = settlements(conn, id)?;
+    Ok(Some(ReturnDetail {
+        ret,
+        items,
+        settlements,
+    }))
+}
+
+pub fn insert_settlement(
+    conn: &Connection,
+    return_id: i64,
+    kind: ReturnSettlementKind,
+    amount_minor: i64,
+    debt_ledger_entry_id: Option<i64>,
+) -> AppResult<()> {
+    if amount_minor <= 0 {
+        return Err(AppError::new("error.refund_zero"));
+    }
+    conn.execute(
+        "INSERT INTO return_settlements(return_id, kind, amount_minor, debt_ledger_entry_id)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![return_id, kind.as_str(), amount_minor, debt_ledger_entry_id],
+    )
+    .map_err(AppError::from)?;
+    Ok(())
+}
+
+pub fn settlements(conn: &Connection, return_id: i64) -> AppResult<Vec<ReturnSettlement>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, return_id, kind, amount_minor, debt_ledger_entry_id
+             FROM return_settlements WHERE return_id = ?1 ORDER BY id",
+        )
+        .map_err(AppError::from)?;
+    let rows = stmt
+        .query_map([return_id], |row| {
+            let kind_text = row.get::<_, String>(2)?;
+            let Some(kind) = ReturnSettlementKind::parse(&kind_text) else {
+                return Err(rusqlite::Error::FromSqlConversionFailure(
+                    2,
+                    rusqlite::types::Type::Text,
+                    Box::new(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "invalid return settlement kind",
+                    )),
+                ));
+            };
+            Ok(ReturnSettlement {
+                id: row.get(0)?,
+                return_id: row.get(1)?,
+                kind,
+                amount_minor: row.get(3)?,
+                debt_ledger_entry_id: row.get(4)?,
+            })
+        })
+        .map_err(AppError::from)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
 
 #[derive(Clone)]
@@ -156,7 +223,7 @@ pub fn list(conn: &Connection, filter: &ReturnFilter) -> AppResult<Vec<Return>> 
         args.push(product_id.into());
         sql.push_str(&format!(
             " AND r.id IN (SELECT ri.return_id FROM return_items ri
-              JOIN sale_items si ON si.id = ri.sale_item_id WHERE si.product_id = ?{})",
+              JOIN sale_items si ON si.id = ri.sale_item_id WHERE si.original_product_id = ?{})",
             args.len()
         ));
     }
@@ -179,22 +246,33 @@ pub fn range_total(
     cashier_id: Option<i64>,
 ) -> AppResult<(i64, i64, i64)> {
     // `cashier_id` filters `r.processed_by`, matching `ReturnFilter.cashier_id`.
-    // `SUM` overflow -> SQLite "integer overflow" -> error.numeric_overflow.
     let (cashier_clause, params): (&str, Vec<rusqlite::types::Value>) = match cashier_id {
         Some(id) => (
-            " AND processed_by = ?3",
+            " AND r.processed_by = ?3",
             vec![from.into(), to.into(), id.into()],
         ),
         None => ("", vec![from.into(), to.into()]),
     };
-    conn.query_row(
-        &format!(
-            "SELECT COUNT(*), COALESCE(CAST(SUM(total_minor) AS INTEGER), 0),
-                    COALESCE(CAST(SUM(CASE WHEN payment_method='cash' THEN total_minor ELSE 0 END) AS INTEGER), 0)
-             FROM returns WHERE created_at >= ?1 AND created_at < ?2{cashier_clause}"
-        ),
-        rusqlite::params_from_iter(params.iter()),
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )
-    .map_err(AppError::from)
+    let (count, total): (i64, i64) = conn
+        .query_row(
+            &format!(
+                "SELECT COUNT(*), COALESCE(CAST(SUM(r.total_minor) AS INTEGER), 0)
+                 FROM returns r WHERE r.created_at >= ?1 AND r.created_at < ?2{cashier_clause}"
+            ),
+            rusqlite::params_from_iter(params.iter()),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(AppError::from)?;
+    let cash: i64 = conn
+        .query_row(
+            &format!(
+                "SELECT COALESCE(CAST(SUM(rs.amount_minor) AS INTEGER), 0)
+                 FROM return_settlements rs JOIN returns r ON r.id = rs.return_id
+                 WHERE rs.kind = 'cash' AND r.created_at >= ?1 AND r.created_at < ?2{cashier_clause}"
+            ),
+            rusqlite::params_from_iter(params.iter()),
+            |row| row.get(0),
+        )
+        .map_err(AppError::from)?;
+    Ok((count, total, cash))
 }

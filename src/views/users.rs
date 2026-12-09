@@ -4,7 +4,7 @@ use crate::app::AppState;
 use crate::components::ui::{
     Badge, ConfirmDialog, EmptyState, FieldError, Modal, PageHeader, SectionCard, Spinner,
 };
-use crate::domain::user::User;
+use crate::domain::user::{Role, User};
 use crate::platform::clock::format_datetime;
 use crate::services::{services, users};
 
@@ -12,6 +12,7 @@ use crate::services::{services, users};
 enum UserAction {
     ToggleActive,
     ResetPassword,
+    ChangeRole,
 }
 
 impl UserAction {
@@ -20,6 +21,7 @@ impl UserAction {
             UserAction::ToggleActive if target_is_active => crate::i18n::t(lang, "deactivate"),
             UserAction::ToggleActive => crate::i18n::t(lang, "activate"),
             UserAction::ResetPassword => crate::i18n::t(lang, "reset_user_password"),
+            UserAction::ChangeRole => crate::i18n::t(lang, "change_role"),
         }
     }
 
@@ -40,6 +42,7 @@ pub fn UsersPage() -> Element {
     let mut show_new = use_signal(|| false);
     let mut new_username = use_signal(String::new);
     let mut new_name = use_signal(String::new);
+    let mut new_role = use_signal(|| Role::Cashier);
     let mut modal_error = use_signal(|| Option::<String>::None);
     let mut busy = use_signal(|| false);
     let mut temp_password = use_signal(|| Option::<(String, String)>::None);
@@ -74,6 +77,7 @@ pub fn UsersPage() -> Element {
         busy.set(true);
         let username_value = new_username.read().clone();
         let name_value = new_name.read().clone();
+        let role_value = *new_role.read();
         // AUD-11: Argon2id `hash` off the UI thread.
         spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
@@ -84,6 +88,7 @@ pub fn UsersPage() -> Element {
                     services.hasher.as_ref(),
                     &username_value,
                     &name_value,
+                    role_value,
                 )
             })
             .await;
@@ -93,6 +98,7 @@ pub fn UsersPage() -> Element {
                     show_new.set(false);
                     new_username.set(String::new());
                     new_name.set(String::new());
+                    new_role.set(Role::Cashier);
                     modal_error.set(None);
                     temp_password.set(Some((user.username, temporary)));
                     state.ok("user_created");
@@ -139,6 +145,31 @@ pub fn UsersPage() -> Element {
                     }
                 }
             }
+            UserAction::ChangeRole => {
+                let next_role = if target.role.is_admin() {
+                    Role::Cashier
+                } else {
+                    Role::Admin
+                };
+                match users::update_user(
+                    &actor,
+                    &services().db,
+                    target.id,
+                    &target.username,
+                    &target.display_name,
+                    next_role,
+                ) {
+                    Ok(_) => {
+                        action_target.set(None);
+                        state.ok("role_changed");
+                        list.restart();
+                    }
+                    Err(failure) => {
+                        action_target.set(None);
+                        error.set(Some(tr(&failure.key).to_string()));
+                    }
+                }
+            }
             UserAction::ResetPassword => {
                 // AUD-11: Argon2id `hash` off the UI thread.
                 let target_id = target.id;
@@ -170,7 +201,9 @@ pub fn UsersPage() -> Element {
                             error.set(Some(tr("unexpected_error").to_string()));
                         }
                     }
+                    busy.set(false);
                 });
+                return;
             }
         }
         busy.set(false);
@@ -226,6 +259,7 @@ pub fn UsersPage() -> Element {
                                             tr {
                                                 th { "{tr(\"display_name\")}" }
                                                 th { "{tr(\"username\")}" }
+                                                th { "{tr(\"role\")}" }
                                                 th { "{tr(\"status\")}" }
                                                 th { "{tr(\"last_login\")}" }
                                                 th { "{tr(\"actions\")}" }
@@ -289,6 +323,19 @@ pub fn UsersPage() -> Element {
                             oninput: move |event| new_username.set(event.value()),
                         }
                     }
+                    label { class: "field",
+                        span { "{tr(\"role\")}" }
+                        select {
+                            value: new_role.read().as_str(),
+                            onchange: move |event| {
+                                if let Some(role) = Role::parse(&event.value()) {
+                                    new_role.set(role);
+                                }
+                            },
+                            option { value: "cashier", "{tr(\"role.cashier\")}" }
+                            option { value: "admin", "{tr(\"role.admin\")}" }
+                        }
+                    }
                 }
                 p { class: "muted small", "{tr(\"temp_password_warning\")}" }
                 FieldError { message: modal_error.read().clone() }
@@ -332,6 +379,7 @@ pub fn UsersPage() -> Element {
                         }
                     }
                     UserAction::ResetPassword => tr("reset_password_warning").to_string(),
+                    UserAction::ChangeRole => tr("change_role_warning").to_string(),
                 };
                 rsx! {
                     ConfirmDialog {
@@ -369,6 +417,12 @@ fn UserRow(
                 }
             }
             td { dir: "ltr", "{user.username}" }
+            td {
+                Badge {
+                    label: tr(if user.role.is_admin() { "role.admin" } else { "role.cashier" }).to_string(),
+                    tone: Some(if user.role.is_admin() { "info" } else { "neutral" }.to_string()),
+                }
+            }
             td {
                 if active {
                     Badge {
@@ -408,6 +462,15 @@ fn UserRow(
                                 onclick: move |_| on_action.call((toggle.clone(), UserAction::ToggleActive)),
                                 "{tr(\"activate\")}"
                             }
+                        }
+                        button {
+                            class: "btn btn-ghost btn-sm",
+                            r#type: "button",
+                            onclick: {
+                                let role_target = user.clone();
+                                move |_| on_action.call((role_target.clone(), UserAction::ChangeRole))
+                            },
+                            "{tr(\"change_role\")}"
                         }
                         button {
                             class: "btn btn-ghost btn-sm",

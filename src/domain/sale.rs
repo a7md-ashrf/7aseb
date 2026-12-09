@@ -197,6 +197,7 @@ pub fn quote(cart: &Cart, tax: TaxConfig) -> Quote {
 pub enum PaymentMethod {
     Cash,
     Card,
+    Credit,
 }
 
 impl PaymentMethod {
@@ -204,13 +205,16 @@ impl PaymentMethod {
         match self {
             PaymentMethod::Cash => "cash",
             PaymentMethod::Card => "card",
+            PaymentMethod::Credit => "credit",
         }
     }
 
-    pub fn parse(value: &str) -> Self {
+    pub fn parse(value: &str) -> Option<Self> {
         match value {
-            "card" => PaymentMethod::Card,
-            _ => PaymentMethod::Cash,
+            "cash" => Some(PaymentMethod::Cash),
+            "card" => Some(PaymentMethod::Card),
+            "credit" => Some(PaymentMethod::Credit),
+            _ => None,
         }
     }
 }
@@ -278,7 +282,9 @@ impl Sale {
 pub struct SaleItem {
     pub id: i64,
     pub sale_id: i64,
-    pub product_id: i64,
+    /// Live product link. NULL after a hard delete; original identity remains.
+    pub product_id: Option<i64>,
+    pub original_product_id: i64,
     pub name_snapshot: String,
     pub sku_snapshot: String,
     pub unit_snapshot: String,
@@ -306,6 +312,20 @@ impl SaleItem {
 pub struct SaleDetail {
     pub sale: Sale,
     pub items: Vec<SaleItem>,
+    pub debt: Option<crate::domain::debt::DebtSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CreditSaleRequest {
+    pub customer_id: Option<i64>,
+    pub system_user_id: Option<i64>,
+    pub new_customer_name: Option<String>,
+    pub deposit_amount_minor: i64,
+    pub deposit_method: Option<PaymentMethod>,
+    pub cash_received_minor: Option<i64>,
+    pub due_at: Option<i64>,
+    pub note: Option<String>,
+    pub client_operation_id: String,
 }
 
 /// Inputs from the UI. Totals are always recalculated by the service.
@@ -314,6 +334,7 @@ pub struct CheckoutRequest {
     pub cart: Cart,
     pub payment_method: PaymentMethod,
     pub cash_received_minor: Option<i64>,
+    pub credit: Option<CreditSaleRequest>,
 }
 
 #[cfg(test)]

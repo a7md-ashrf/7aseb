@@ -28,6 +28,7 @@ pub struct Toast {
 #[derive(Clone, Copy)]
 pub struct AppState {
     pub has_users: Signal<bool>,
+    pub role_review_pending: Signal<bool>,
     pub settings: Signal<Settings>,
     pub language: Signal<Language>,
     pub session: Signal<Option<Session>>,
@@ -47,6 +48,7 @@ impl AppState {
         let language = Language::from_code(&startup.settings.language);
         Self {
             has_users: Signal::new(startup.has_users),
+            role_review_pending: Signal::new(startup.role_review_pending),
             settings: Signal::new(startup.settings.clone()),
             language: Signal::new(language),
             session: Signal::new(None),
@@ -68,6 +70,7 @@ impl AppState {
         let language = Language::from_code(&settings.language);
         Self {
             has_users: Signal::new(has_users),
+            role_review_pending: Signal::new(false),
             settings: Signal::new(settings),
             language: Signal::new(language),
             session: Signal::new(None),
@@ -92,6 +95,10 @@ impl AppState {
 
     pub fn user(&self) -> Option<User> {
         self.session.read().as_ref().map(|s| s.user.clone())
+    }
+
+    pub fn is_admin(&self) -> bool {
+        self.user().is_some_and(|user| user.role.is_admin())
     }
 
     pub fn actor(&self) -> Option<Actor> {

@@ -2,7 +2,7 @@ use crate::data::{audit, db::Db, shifts, users};
 use crate::domain::errors::{AppError, AppResult};
 use crate::domain::shift::{Shift, END_REASON_FORCED, END_REASON_PASSWORD_RESET};
 use crate::domain::user::{
-    validate_display_name, validate_password, validate_username, Session, User,
+    validate_display_name, validate_password, validate_username, Role, Session, User,
 };
 use crate::platform::clock::now_ms;
 use crate::services::password::{normalize_recovery_code, recovery_code, PasswordHasher};
@@ -51,6 +51,7 @@ pub fn setup_first_user(
             users::NewUser {
                 username: &username,
                 display_name: &display_name,
+                role: Role::Admin,
                 password_hash: &hash,
                 must_change_password: false,
                 created_by: None,
@@ -352,8 +353,17 @@ pub fn change_credentials(
 
     let now = now_ms();
     db.txn(|tx| {
-        let existing =
-            users::find_by_id(tx, user_id)?.ok_or_else(|| AppError::new("error.user_missing"))?;
+        let actor = crate::domain::user::Actor::new(user_id, None);
+        let existing = users::verify_actor(tx, &actor)?;
+        let changes_identity = new_username
+            .as_ref()
+            .is_some_and(|username| username != &existing.username)
+            || new_display_name
+                .as_ref()
+                .is_some_and(|name| name != &existing.display_name);
+        if changes_identity && existing.role != Role::Admin {
+            return Err(AppError::new("error.admin_required"));
+        }
         if let Some(username) = &new_username {
             if username != &existing.username {
                 if users::find_by_username(tx, username)?.is_some() {
@@ -618,8 +628,10 @@ pub fn force_end_active_shift(
         return Err(AppError::new("must_change_password"));
     }
     db.txn(|tx| {
-        let current_approval =
-            users::verify_actor(tx, &crate::domain::user::Actor::new(approval.id, None))?;
+        let current_approval = crate::services::users::require_admin(
+            tx,
+            &crate::domain::user::Actor::new(approval.id, None),
+        )?;
         if current_approval.must_change_password {
             return Err(AppError::new("must_change_password"));
         }

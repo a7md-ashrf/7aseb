@@ -2,7 +2,7 @@ use crate::data::db::Db;
 use crate::data::users;
 use crate::domain::errors::AppResult;
 use crate::domain::product::NewProduct;
-use crate::domain::user::Actor;
+use crate::domain::user::{Actor, Role};
 use crate::services::password::PasswordHasher;
 use crate::services::{catalog, users as users_service};
 
@@ -27,7 +27,7 @@ pub fn seed_dev(db: &Db, hasher: &PasswordHasher) -> AppResult<()> {
         false,
     )?;
     let actor = Actor::new(first.user.id, None);
-    let (_second, _) = users_service::create(&actor, db, hasher, "sara", "سارة")?;
+    let (_second, _) = users_service::create(&actor, db, hasher, "sara", "سارة", Role::Cashier)?;
 
     let drinks = catalog::create_category(&actor, db, "مشروبات")?;
     let grocery = catalog::create_category(&actor, db, "بقالة")?;

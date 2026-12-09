@@ -3,7 +3,7 @@ use crate::domain::product::{NewProduct, Product};
 use crate::domain::returns::ReturnRequest;
 use crate::domain::sale::{Cart, CheckoutRequest, PaymentMethod, SaleStatus};
 use crate::domain::settings::Settings;
-use crate::domain::user::{Actor, User};
+use crate::domain::user::{Actor, Role, User};
 use crate::services::auth::{self, CredentialChange, LoginOutcome};
 use crate::services::password::PasswordHasher;
 use crate::services::{catalog, checkout, inventory, reports, returns, users};
@@ -90,9 +90,383 @@ fn checkout_cash(
             cart: cart_for(product, quantity),
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(received),
+            credit: None,
         },
     )
     .expect("checkout")
+}
+
+fn login_as(fixture: &mut Fixture, username: &str, password: &str) -> Actor {
+    if let Some(shift_id) = fixture.actor.shift_id {
+        auth::close_current_shift(
+            &fixture.db,
+            &fixture.user,
+            shift_id,
+            Some(0),
+            None,
+            crate::domain::shift::END_REASON_LOGOUT,
+        )
+        .expect("close current shift");
+    }
+    let session =
+        match auth::login(&fixture.db, &fixture.hasher, username, password, 0).expect("login") {
+            LoginOutcome::LoggedIn(session) => session,
+            other => panic!("unexpected login outcome: {other:?}"),
+        };
+    let actor = Actor::new(
+        session.user.id,
+        Some(session.shift.as_ref().expect("shift").id),
+    );
+    fixture.user = session.user;
+    fixture.actor = actor;
+    actor
+}
+
+fn create_cashier(fixture: &Fixture, username: &str, password: &str) -> User {
+    let (user, _) = users::create(
+        &fixture.actor,
+        &fixture.db,
+        &fixture.hasher,
+        username,
+        "Cashier",
+        Role::Cashier,
+    )
+    .expect("create cashier");
+    auth::complete_forced_change(
+        &fixture.db,
+        &fixture.hasher,
+        user.id,
+        password,
+        password,
+        username,
+    )
+    .expect("forced change");
+    user
+}
+
+#[test]
+fn cashier_is_limited_while_admin_keeps_privileged_mutations() {
+    let mut fixture = setup();
+    let product = create_product(&fixture.db, &fixture.actor, 1_000, 5);
+    create_cashier(&fixture, "sara", SECOND_USER_PASSWORD);
+    let cashier = login_as(&mut fixture, "sara", SECOND_USER_PASSWORD);
+
+    let denied = catalog::create_product(
+        &cashier,
+        &fixture.db,
+        NewProduct {
+            sku: None,
+            barcode: None,
+            name: "Denied".to_string(),
+            description: String::new(),
+            category_id: None,
+            price_minor: 500,
+            discount_price_minor: None,
+            cost_minor: 200,
+            initial_stock: 1,
+            reorder_level: 0,
+            is_active: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(denied.key, "error.admin_required");
+    assert_eq!(
+        inventory::adjust(
+            &cashier,
+            &fixture.db,
+            product.id,
+            1,
+            "x",
+            crate::data::stock::MovementType::Adjustment
+        )
+        .unwrap_err()
+        .key,
+        "error.admin_required"
+    );
+    assert_eq!(
+        users::list(&cashier, &fixture.db).unwrap_err().key,
+        "error.admin_required"
+    );
+    let sale = checkout_cash(&fixture, &product, 1, 1_000);
+    assert_eq!(sale.sale.total_minor, 1_000);
+    assert!(reports::dashboard(&cashier, &fixture.db).is_ok());
+
+    login_as(&mut fixture, "ahmed", FIRST_USER_PASSWORD);
+    inventory::adjust(
+        &fixture.actor,
+        &fixture.db,
+        product.id,
+        1,
+        "admin adjustment",
+        crate::data::stock::MovementType::Adjustment,
+    )
+    .expect("admin can adjust");
+}
+
+#[test]
+fn last_active_admin_cannot_be_demoted() {
+    let fixture = setup();
+    let failure = users::update_user(
+        &fixture.actor,
+        &fixture.db,
+        fixture.user.id,
+        &fixture.user.username,
+        &fixture.user.display_name,
+        Role::Cashier,
+    )
+    .unwrap_err();
+    assert_eq!(failure.key, "error.self_role_change");
+
+    let conn = fixture.db.lock().unwrap();
+    let trigger = conn.execute(
+        "UPDATE users SET role = 'cashier' WHERE id = ?1",
+        [fixture.user.id],
+    );
+    assert!(trigger.unwrap_err().to_string().contains("last admin"));
+}
+
+#[test]
+fn stock_authorization_is_capped_single_use_and_cashier_bound() {
+    let mut fixture = setup();
+    let product = create_product(&fixture.db, &fixture.actor, 1_000, 0);
+    let cashier = create_cashier(&fixture, "sara", SECOND_USER_PASSWORD);
+    let admin = fixture.actor;
+    let expires = crate::platform::clock::now_ms() + 60_000;
+    let generated = crate::services::stock_authorization::generate(
+        &admin,
+        &fixture.db,
+        &fixture.hasher,
+        FIRST_USER_PASSWORD,
+        cashier.id,
+        product.id,
+        5,
+        expires,
+        2,
+    )
+    .expect("generate keys");
+    let code = generated[0].code.clone();
+
+    login_as(&mut fixture, "sara", SECOND_USER_PASSWORD);
+    let cashier_actor = fixture.actor;
+    let over = crate::services::stock_authorization::consume(
+        &cashier_actor,
+        &fixture.db,
+        &fixture.hasher,
+        &code,
+        6,
+        "over cap",
+    )
+    .unwrap_err();
+    assert_eq!(over.key, "error.stock_key_quantity_exceeded");
+
+    let updated = crate::services::stock_authorization::consume(
+        &cashier_actor,
+        &fixture.db,
+        &fixture.hasher,
+        &code,
+        3,
+        "stock delivered",
+    )
+    .expect("consume key");
+    assert_eq!(updated.stock_qty, 3);
+
+    let reused = crate::services::stock_authorization::consume(
+        &cashier_actor,
+        &fixture.db,
+        &fixture.hasher,
+        &code,
+        1,
+        "reuse",
+    )
+    .unwrap_err();
+    assert_eq!(reused.key, "error.stock_key_used");
+}
+
+#[test]
+fn product_deletion_preserves_sale_and_stock_history_and_blocks_returns() {
+    let fixture = setup();
+    let product = create_product(&fixture.db, &fixture.actor, 1_000, 5);
+    let sale = checkout_cash(&fixture, &product, 2, 2_000);
+
+    catalog::delete_product(
+        &fixture.actor,
+        &fixture.db,
+        &fixture.hasher,
+        FIRST_USER_PASSWORD,
+        product.id,
+        "obsolete",
+    )
+    .expect("delete product");
+
+    assert!(catalog::find_product(&fixture.db, product.id).is_err());
+    let detail =
+        returns::find_sale(&fixture.actor, &fixture.db, sale.sale.id).expect("sale history");
+    assert_eq!(detail.items[0].original_product_id, product.id);
+    assert!(detail.items[0].product_id.is_none());
+
+    let eligibility =
+        returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false).unwrap();
+    assert_eq!(
+        eligibility.denial_key.as_deref(),
+        Some("error.product_deleted")
+    );
+    let request = ReturnRequest {
+        sale_id: sale.sale.id,
+        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        reason: "return".to_string(),
+        note: None,
+        receiptless: false,
+        monetary_refund_method: None,
+    };
+    assert_eq!(
+        returns::create_return(&fixture.actor, &fixture.db, &request)
+            .unwrap_err()
+            .key,
+        "error.product_deleted"
+    );
+
+    let movements =
+        inventory::history_for_product(&fixture.actor, &fixture.db, product.id, 10).unwrap();
+    assert!(movements
+        .iter()
+        .any(|movement| movement.product_name == product.name));
+    assert_eq!(
+        catalog::create_product(
+            &fixture.actor,
+            &fixture.db,
+            NewProduct {
+                sku: Some(product.sku.clone()),
+                barcode: product.barcode.clone(),
+                name: "Recreated".to_string(),
+                description: String::new(),
+                category_id: None,
+                price_minor: 500,
+                discount_price_minor: None,
+                cost_minor: 100,
+                initial_stock: 0,
+                reorder_level: 0,
+                is_active: true,
+            },
+        )
+        .unwrap_err()
+        .key,
+        "error.sku_taken"
+    );
+}
+
+#[test]
+fn credit_sale_deposit_installments_and_returns_reconcile() {
+    let fixture = setup();
+    let product = create_product(&fixture.db, &fixture.actor, 1_000, 10);
+    let credit = crate::domain::sale::CreditSaleRequest {
+        customer_id: None,
+        system_user_id: None,
+        new_customer_name: Some("Walk-in debtor".to_string()),
+        deposit_amount_minor: 1_000,
+        deposit_method: Some(PaymentMethod::Cash),
+        cash_received_minor: Some(1_000),
+        due_at: None,
+        note: None,
+        client_operation_id: "credit-op-1".to_string(),
+    };
+    let sale = checkout::checkout(
+        &fixture.actor,
+        &fixture.db,
+        &CheckoutRequest {
+            cart: cart_for(&product, 4),
+            payment_method: PaymentMethod::Credit,
+            cash_received_minor: None,
+            credit: Some(credit),
+        },
+    )
+    .expect("credit sale");
+    assert_eq!(sale.sale.total_minor, 4_000);
+    assert_eq!(sale.debt.as_ref().unwrap().outstanding_minor, 3_000);
+
+    let debt_id = sale.debt.as_ref().unwrap().id;
+    crate::services::debts::pay(
+        &fixture.actor,
+        &fixture.db,
+        debt_id,
+        1_500,
+        PaymentMethod::Cash,
+        Some(1_500),
+        "pay-1",
+    )
+    .expect("installment");
+    assert_eq!(
+        crate::services::debts::detail(&fixture.actor, &fixture.db, debt_id)
+            .unwrap()
+            .debt
+            .outstanding_minor,
+        1_500
+    );
+    assert_eq!(
+        crate::services::debts::pay(
+            &fixture.actor,
+            &fixture.db,
+            debt_id,
+            2_000,
+            PaymentMethod::Cash,
+            Some(2_000),
+            "pay-over"
+        )
+        .unwrap_err()
+        .key,
+        "error.debt_overpayment"
+    );
+
+    let eligibility =
+        returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false).unwrap();
+    let request = ReturnRequest {
+        sale_id: sale.sale.id,
+        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        reason: "partial return".to_string(),
+        note: None,
+        receiptless: false,
+        monetary_refund_method: Some(PaymentMethod::Cash),
+    };
+    returns::create_return(&fixture.actor, &fixture.db, &request).expect("debt-first return");
+    assert_eq!(
+        crate::services::debts::detail(&fixture.actor, &fixture.db, debt_id)
+            .unwrap()
+            .debt
+            .outstanding_minor,
+        500
+    );
+
+    crate::services::debts::pay(
+        &fixture.actor,
+        &fixture.db,
+        debt_id,
+        500,
+        PaymentMethod::Cash,
+        Some(500),
+        "pay-final",
+    )
+    .expect("settle");
+    let eligibility =
+        returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false).unwrap();
+    let refund_request = ReturnRequest {
+        sale_id: sale.sale.id,
+        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        reason: "paid return".to_string(),
+        note: None,
+        receiptless: false,
+        monetary_refund_method: Some(PaymentMethod::Cash),
+    };
+    let refund = returns::create_return(&fixture.actor, &fixture.db, &refund_request)
+        .expect("monetary refund after settlement");
+    assert!(refund.settlements.iter().any(|settlement| settlement.kind
+        == crate::domain::returns::ReturnSettlementKind::Cash
+        && settlement.amount_minor == 1_000));
+    assert_eq!(
+        crate::services::debts::detail(&fixture.actor, &fixture.db, debt_id)
+            .unwrap()
+            .debt
+            .outstanding_minor,
+        0
+    );
 }
 
 #[test]
@@ -122,6 +496,7 @@ fn sale_and_partial_return_keep_ledger_consistent() {
         reason: "damaged".to_string(),
         note: None,
         receiptless: false,
+        monetary_refund_method: None,
     };
     let first =
         returns::create_return(&fixture.actor, &fixture.db, &request).expect("partial return");
@@ -181,6 +556,7 @@ fn insufficient_stock_rolls_back_the_whole_sale() {
             cart: cart_for(&product, 2),
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(5_000),
+            credit: None,
         },
     )
     .expect_err("sale should fail");
@@ -200,7 +576,7 @@ fn insufficient_stock_rolls_back_the_whole_sale() {
 }
 
 #[test]
-fn late_and_receiptless_returns_succeed_for_any_active_user() {
+fn cashier_cannot_make_late_or_undated_returns_but_admin_can() {
     let mut fixture = setup();
     let product = create_product(&fixture.db, &fixture.actor, 1_000, 5);
 
@@ -210,6 +586,7 @@ fn late_and_receiptless_returns_succeed_for_any_active_user() {
         &fixture.hasher,
         "sara",
         "Front Desk",
+        Role::Cashier,
     )
     .expect("create second user");
     auth::complete_forced_change(
@@ -277,11 +654,42 @@ fn late_and_receiptless_returns_succeed_for_any_active_user() {
         reason: "late receiptless return".to_string(),
         note: None,
         receiptless: true,
+        monetary_refund_method: None,
     };
 
-    let completed = returns::create_return(&second_actor, &fixture.db, &request)
-        .expect("late receiptless return");
-    assert_eq!(completed.ret.processed_by, second_user.id);
+    let denied = returns::create_return(&second_actor, &fixture.db, &request).unwrap_err();
+    assert_eq!(denied.key, "error.return_late");
+
+    let second_session_user = session.user.clone();
+    let second_shift_id = session.shift.as_ref().expect("second shift").id;
+    auth::close_current_shift(
+        &fixture.db,
+        &second_session_user,
+        second_shift_id,
+        Some(0),
+        None,
+        crate::domain::shift::END_REASON_LOGOUT,
+    )
+    .expect("close cashier shift");
+    let admin_session = match auth::login(
+        &fixture.db,
+        &fixture.hasher,
+        "ahmed",
+        FIRST_USER_PASSWORD,
+        0,
+    )
+    .expect("admin login")
+    {
+        LoginOutcome::LoggedIn(session) => session,
+        other => panic!("unexpected login outcome: {other:?}"),
+    };
+    let admin_actor = Actor::new(
+        admin_session.user.id,
+        Some(admin_session.shift.as_ref().expect("admin shift").id),
+    );
+    let completed =
+        returns::create_return(&admin_actor, &fixture.db, &request).expect("admin late return");
+    assert_eq!(completed.ret.processed_by, admin_actor.user_id);
 }
 
 #[test]
@@ -319,9 +727,10 @@ fn repair_reconciliation_resolves_cached_vs_ledger_drift() {
     {
         let conn = fixture.db.lock().unwrap();
         conn.execute(
-            "INSERT INTO stock_movements(product_id, delta, balance_after, movement_type, actor_id, created_at)
-             VALUES (?1, -20, 0, 'adjustment', ?2, 0)",
-            rusqlite::params![product.id, fixture.user.id],
+            "INSERT INTO stock_movements(original_product_id, product_id, product_name_snapshot,
+                product_sku_snapshot, delta, balance_after, movement_type, actor_id, created_at)
+             VALUES (?1, ?1, ?2, ?3, -20, 0, 'adjustment', ?4, 0)",
+            rusqlite::params![product.id, product.name, product.sku, fixture.user.id],
         )
         .unwrap();
     }
@@ -363,6 +772,7 @@ fn profit_is_zero_after_full_refund_of_taxed_sale() {
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
+        monetary_refund_method: None,
     };
     returns::create_return(&fixture.actor, &fixture.db, &request).unwrap();
     // 50% refunded yields exactly 50% of the initial profit.
@@ -396,6 +806,7 @@ fn profit_is_zero_after_full_refund_of_taxed_sale() {
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
+        monetary_refund_method: None,
     };
     returns::create_return(&inclusive.actor, &inclusive.db, &request).unwrap();
     assert_eq!(
@@ -418,6 +829,7 @@ fn report_totals_filter_by_cashier_id_and_use_sql_totals() {
             crate::data::users::NewUser {
                 username: "second",
                 display_name: "Second",
+                role: Role::Admin,
                 password_hash: "x",
                 must_change_password: false,
                 created_by: Some(user1),
@@ -662,6 +1074,7 @@ fn append_only_triggers_protect_returns_auth_events_and_sales_tax() {
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
+        monetary_refund_method: None,
     };
     let ret = returns::create_return(&fixture.actor, &fixture.db, &request).unwrap();
 
@@ -743,6 +1156,7 @@ fn forced_password_change_rejects_same_temporary_password() {
         &fixture.hasher,
         "sara",
         "Front Desk",
+        Role::Cashier,
     )
     .unwrap();
     let failure = auth::complete_forced_change(
@@ -766,6 +1180,7 @@ fn stale_actor_is_rejected_after_deactivation() {
         &fixture.hasher,
         "user_two",
         "Second User",
+        Role::Admin,
     )
     .unwrap();
     let other = auth::complete_forced_change(
@@ -824,6 +1239,7 @@ fn duplicate_cart_lines_are_coalesced_before_stock_check() {
             cart: cart.clone(),
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(5_000),
+            credit: None,
         },
     )
     .unwrap_err();
@@ -958,6 +1374,7 @@ fn numeric_overflow_rolls_back_checkout_and_stock_adjustment() {
             cart: cart_for(&product, 2),
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(i64::MAX),
+            credit: None,
         },
     )
     .unwrap_err();
@@ -1043,6 +1460,7 @@ fn recovery_reset_only_closes_the_recovered_users_shift() {
         &fixture.hasher,
         "recovery_user",
         "Recovery User",
+        Role::Cashier,
     )
     .unwrap();
     auth::complete_forced_change(
@@ -1132,6 +1550,7 @@ fn temporary_password_cannot_force_end_a_shift_and_shift_close_checks_ownership(
         &fixture.hasher,
         "temporary_user",
         "Temporary User",
+        Role::Admin,
     )
     .unwrap();
 

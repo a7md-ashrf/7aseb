@@ -29,10 +29,46 @@ pub struct ReturnItem {
     pub refund_amount_minor: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReturnSettlementKind {
+    DebtReduction,
+    Cash,
+    Card,
+}
+
+impl ReturnSettlementKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DebtReduction => "debt_reduction",
+            Self::Cash => "cash",
+            Self::Card => "card",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "debt_reduction" => Some(Self::DebtReduction),
+            "cash" => Some(Self::Cash),
+            "card" => Some(Self::Card),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReturnSettlement {
+    pub id: i64,
+    pub return_id: i64,
+    pub kind: ReturnSettlementKind,
+    pub amount_minor: i64,
+    pub debt_ledger_entry_id: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReturnDetail {
     pub ret: Return,
     pub items: Vec<ReturnItem>,
+    pub settlements: Vec<ReturnSettlement>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +79,8 @@ pub struct ReturnRequest {
     pub reason: String,
     pub note: Option<String>,
     pub receiptless: bool,
+    /// Actual monetary refund tender for the already-paid excess of credit sales.
+    pub monetary_refund_method: Option<PaymentMethod>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +90,8 @@ pub struct ReturnEligibility {
     pub deadline_at: Option<i64>,
     pub is_late: bool,
     pub is_receiptless: bool,
+    pub can_process: bool,
+    pub denial_key: Option<String>,
     pub lines: Vec<ReturnableLine>,
 }
 
@@ -66,6 +106,8 @@ pub struct ReturnableLine {
     pub remaining_amount_minor: i64,
     /// Refund for taking the full remaining quantity.
     pub max_refund_minor: i64,
+    /// False after the original product was hard-deleted.
+    pub product_available: bool,
 }
 
 /// Refund for a quantity given the remaining quantity and remaining paid amount.

@@ -21,6 +21,9 @@ pub struct DashboardStats {
     pub today_discount_minor: i64,
     pub today_refunds_count: i64,
     pub today_refund_total_minor: i64,
+    pub today_debt_cash_collections_minor: i64,
+    pub today_debt_card_collections_minor: i64,
+    pub total_outstanding_debt_minor: i64,
     pub active_shift: Option<Shift>,
     pub active_shift_expected_cash_minor: Option<i64>,
     pub low_stock_count: i64,
@@ -39,6 +42,9 @@ pub fn dashboard(actor: &Actor, db: &Db) -> AppResult<DashboardStats> {
     let (today_net_minor, today_net_tax_minor) = sales_repo::net_totals(&conn, from, to, None)?;
     let (today_refunds_count, today_refund_total_minor, _) =
         returns_repo::range_total(&conn, from, to, None)?;
+    let (today_debt_cash_collections_minor, today_debt_card_collections_minor) =
+        crate::data::debts::collections_range(&conn, from, to, None)?;
+    let total_outstanding_debt_minor = crate::data::debts::total_outstanding(&conn, None)?;
     let active_shift = shifts::current_open(&conn)?;
     let active_shift_expected_cash_minor = match &active_shift {
         Some(shift) => Some(shifts::compute_expected_cash(&conn, shift.id)?),
@@ -53,6 +59,9 @@ pub fn dashboard(actor: &Actor, db: &Db) -> AppResult<DashboardStats> {
         today_discount_minor,
         today_refunds_count,
         today_refund_total_minor,
+        today_debt_cash_collections_minor,
+        today_debt_card_collections_minor,
+        total_outstanding_debt_minor,
         active_shift,
         active_shift_expected_cash_minor,
         low_stock_count: products::low_stock_count(&conn)?,
@@ -318,6 +327,10 @@ pub fn shifts_csv(summaries: &[ShiftSummary]) -> String {
         "النقد الافتتاحي".into(),
         "مبيعات نقدية".into(),
         "مبيعات بطاقة".into(),
+        "مبيعات آجلة".into(),
+        "تحصيل ديون نقدي".into(),
+        "تحصيل ديون ببطاقة".into(),
+        "تخفيض الدين".into(),
         "مرتجعات نقدية".into(),
         "المتوقع".into(),
         "المعدود".into(),
@@ -334,6 +347,10 @@ pub fn shifts_csv(summaries: &[ShiftSummary]) -> String {
             csv_amount(shift.opening_float_minor),
             csv_amount(summary.cash_sales_minor),
             csv_amount(summary.card_sales_minor),
+            csv_amount(summary.credit_sales_minor),
+            csv_amount(summary.debt_cash_collections_minor),
+            csv_amount(summary.debt_card_collections_minor),
+            csv_amount(summary.debt_return_reductions_minor),
             csv_amount(summary.cash_refunds_minor),
             csv_amount(summary.expected_cash_minor),
             summary

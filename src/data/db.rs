@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use rusqlite::backup::Backup;
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::domain::errors::{err_detail, AppError, AppResult};
 use crate::platform::clock::now_ms;
@@ -30,6 +30,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0006_schema_invariants",
         include_str!("migrations/0006_schema_invariants.sql"),
+    ),
+    (
+        "0007_rbac_stock_and_receivables",
+        include_str!("migrations/0007_rbac_stock_and_receivables.sql"),
     ),
 ];
 
@@ -322,6 +326,12 @@ fn migrate(conn: &Connection) -> AppResult<()> {
         if applied.contains(*version) {
             continue;
         }
+        let rebuilds_foreign_keys = *version == "0007_rbac_stock_and_receivables";
+        if rebuilds_foreign_keys {
+            // SQLite ignores this pragma while a transaction is active.
+            conn.execute_batch("PRAGMA foreign_keys=OFF;")
+                .map_err(AppError::from)?;
+        }
         conn.execute_batch("BEGIN IMMEDIATE;")
             .map_err(AppError::from)?;
         let result = (|| -> AppResult<()> {
@@ -331,15 +341,34 @@ fn migrate(conn: &Connection) -> AppResult<()> {
                 rusqlite::params![version, now_ms()],
             )
             .map_err(AppError::from)?;
+            if rebuilds_foreign_keys {
+                let violation: Option<String> = conn
+                    .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
+                    .optional()
+                    .map_err(AppError::from)?;
+                if let Some(table) = violation {
+                    return Err(err_detail(
+                        "error.database",
+                        format!("foreign key violation after {version}: {table}"),
+                    ));
+                }
+            }
             Ok(())
         })();
         match result {
             Ok(()) => {
                 conn.execute_batch("COMMIT;").map_err(AppError::from)?;
+                if rebuilds_foreign_keys {
+                    conn.execute_batch("PRAGMA foreign_keys=ON;")
+                        .map_err(AppError::from)?;
+                }
                 tracing::info!(migration = version, "applied migration");
             }
             Err(e) => {
                 let _ = conn.execute_batch("ROLLBACK;");
+                if rebuilds_foreign_keys {
+                    let _ = conn.execute_batch("PRAGMA foreign_keys=ON;");
+                }
                 return Err(e);
             }
         }
@@ -352,7 +381,7 @@ fn migrate(conn: &Connection) -> AppResult<()> {
 /// restored/legacy database may contain old inconsistencies that should be
 /// surfaced and repaired, not made invisible.
 pub fn check_app_invariants(conn: &Connection) -> AppResult<Vec<String>> {
-    let checks: [(&str, &str); 9] = [
+    let checks: [(&str, &str); 15] = [
         (
             "refund_exceeds_sale_line",
             "SELECT COUNT(*) FROM sale_items
@@ -395,6 +424,39 @@ pub fn check_app_invariants(conn: &Connection) -> AppResult<Vec<String>> {
         (
             "invalid_receipt_sequence",
             "SELECT COUNT(*) FROM receipt_counters WHERE next_sequence < 1",
+        ),
+        (
+            "credit_sale_without_debt",
+            "SELECT COUNT(*) FROM sales s WHERE s.payment_method = 'credit'
+             AND NOT EXISTS (SELECT 1 FROM debts d WHERE d.sale_id = s.id)",
+        ),
+        (
+            "noncredit_sale_with_debt",
+            "SELECT COUNT(*) FROM sales s WHERE s.payment_method <> 'credit'
+             AND EXISTS (SELECT 1 FROM debts d WHERE d.sale_id = s.id)",
+        ),
+        (
+            "debt_charge_mismatch",
+            "SELECT COUNT(*) FROM debts d WHERE
+             (SELECT COALESCE(SUM(amount_minor), 0) FROM debt_ledger_entries e
+              WHERE e.debt_id = d.id AND e.entry_type = 'charge') <> d.principal_minor",
+        ),
+        (
+            "debt_cached_balance_mismatch",
+            "SELECT COUNT(*) FROM debts d WHERE d.outstanding_minor <>
+             COALESCE((SELECT e.balance_after_minor FROM debt_ledger_entries e
+                       WHERE e.debt_id = d.id ORDER BY e.id DESC LIMIT 1), -1)",
+        ),
+        (
+            "debt_entry_balance_invalid",
+            "SELECT COUNT(*) FROM debt_ledger_entries e JOIN debts d ON d.id = e.debt_id
+             WHERE e.balance_after_minor < 0 OR e.balance_after_minor > d.principal_minor",
+        ),
+        (
+            "return_settlement_total_mismatch",
+            "SELECT COUNT(*) FROM returns r WHERE r.total_minor <>
+             COALESCE((SELECT SUM(rs.amount_minor) FROM return_settlements rs
+                       WHERE rs.return_id = r.id), 0)",
         ),
     ];
     let mut issues = Vec::new();
@@ -470,7 +532,16 @@ pub fn validate_backup_file(path: &Path) -> AppResult<()> {
             format!("foreign key violation in {first}"),
         ));
     }
-    for table in [
+    let applied = applied_schema_versions(&conn)?;
+    // AUD-04: reject empty `schema_migrations` alongside existing tables.
+    if applied.is_empty() {
+        return Err(err_detail(
+            "error.schema_unsupported",
+            "empty schema_migrations on existing schema",
+        ));
+    }
+    ensure_supported_schema_versions(&applied)?;
+    let mut required_tables = vec![
         "users",
         "admin_recovery_codes",
         "shifts",
@@ -490,7 +561,35 @@ pub fn validate_backup_file(path: &Path) -> AppResult<()> {
         "login_throttle",
         "schema_migrations",
         "product_fts",
-    ] {
+    ];
+    if applied.contains("0007_rbac_stock_and_receivables") {
+        required_tables.extend([
+            "product_identity_sequence",
+            "product_tombstones",
+            "stock_authorization_keys",
+            "debt_customers",
+            "debts",
+            "debt_ledger_entries",
+            "return_settlements",
+        ]);
+        let user_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
+            .map_err(AppError::from)?;
+        let admin_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM users WHERE is_active = 1 AND role = 'admin'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(AppError::from)?;
+        if user_count > 0 && admin_count == 0 {
+            return Err(err_detail(
+                "error.no_active_admin",
+                "backup contains users but no active administrator",
+            ));
+        }
+    }
+    for table in required_tables {
         if !table_exists(&conn, table)? {
             return Err(err_detail(
                 "error.backup_invalid",
@@ -498,15 +597,6 @@ pub fn validate_backup_file(path: &Path) -> AppResult<()> {
             ));
         }
     }
-    let applied = applied_schema_versions(&conn)?;
-    // AUD-04: reject empty `schema_migrations` alongside existing tables.
-    if applied.is_empty() {
-        return Err(err_detail(
-            "error.schema_unsupported",
-            "empty schema_migrations on existing schema",
-        ));
-    }
-    ensure_supported_schema_versions(&applied)?;
     Ok(())
 }
 
@@ -689,10 +779,10 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO sale_items(sale_id, product_id, name_snapshot, sku_snapshot,
+            "INSERT INTO sale_items(sale_id, original_product_id, product_id, name_snapshot, sku_snapshot,
                 unit_snapshot, unit_price_minor, discount_minor, quantity, tax_minor,
                 final_amount_minor, cost_snapshot_minor)
-             VALUES (1, 1, 'Test', 'P1', '', 100, 0, 2, 0, 100, 0)",
+             VALUES (1, 1, 1, 'Test', 'P1', '', 100, 0, 2, 0, 100, 0)",
             [],
         )
         .unwrap();
@@ -748,8 +838,9 @@ mod tests {
             .unwrap();
         guard
             .execute(
-                "INSERT INTO stock_movements(product_id, delta, balance_after, movement_type, actor_id, created_at)
-                 VALUES (1, 5, 5, 'initial', 1, ?1)",
+                "INSERT INTO stock_movements(original_product_id, product_id, product_name_snapshot,
+                    product_sku_snapshot, delta, balance_after, movement_type, actor_id, created_at)
+                 VALUES (1, 1, 'Test', 'P1', 5, 5, 'initial', 1, ?1)",
                 [now],
             )
             .unwrap();

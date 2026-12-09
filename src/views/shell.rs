@@ -214,6 +214,19 @@ pub fn AuthLayout() -> Element {
 // App layout
 // ---------------------------------------------------------------------------
 
+fn route_requires_admin(route: &Route) -> bool {
+    matches!(
+        route,
+        Route::ProductNew {}
+            | Route::ProductEdit { .. }
+            | Route::Users {}
+            | Route::SettingsPage {}
+            | Route::BackupsPage {}
+            | Route::AuditPage {}
+            | Route::DiagnosticsPage {}
+    )
+}
+
 #[component]
 pub fn AppLayout() -> Element {
     let mut state = use_context::<AppState>();
@@ -283,6 +296,28 @@ pub fn AppLayout() -> Element {
         },
         Stage::Ready => {
             let locked = *state.locked.read();
+            let route = use_route::<Route>();
+            if *state.role_review_pending.read() {
+                if state.is_admin() {
+                    return rsx! { crate::views::role_review::RoleReviewPage {} };
+                }
+                return rsx! {
+                    EmptyState {
+                        icon: "lock",
+                        title_key: "role_review_title",
+                        hint_key: "role_review_ask_admin",
+                    }
+                };
+            }
+            if route_requires_admin(&route) && !state.is_admin() {
+                return rsx! {
+                    EmptyState {
+                        icon: "lock",
+                        title_key: "access_denied",
+                        hint_key: "access_denied",
+                    }
+                };
+            }
             rsx! {
                 // `inert` makes everything behind the lock screen unfocusable
                 // (keyboard, barcode scanner) while keeping page state alive.

@@ -1,12 +1,13 @@
 use crate::data::db::Db;
 use crate::data::stock::MovementType;
-use crate::data::{audit, categories, products, stock};
+use crate::data::{audit, categories, products, stock, stock_keys};
 use crate::domain::errors::{AppError, AppResult};
 use crate::domain::product::{Category, NewProduct, Product, ProductEdit};
 use crate::domain::text::{normalize_search, product_search_text};
 use crate::domain::user::Actor;
 use crate::platform::clock::now_ms;
 use crate::platform::images;
+use crate::services::password::PasswordHasher;
 
 fn attach_images(conn: &rusqlite::Connection, list: &mut [Product]) -> AppResult<()> {
     let ids = list.iter().map(|p| p.id).collect::<Vec<_>>();
@@ -62,7 +63,6 @@ pub fn list_categories(db: &Db, include_inactive: bool) -> AppResult<Vec<Categor
 }
 
 pub fn create_category(actor: &Actor, db: &Db, name: &str) -> AppResult<Category> {
-    crate::services::users::require_active_user(db, actor)?;
     let name = name.trim();
     if name.chars().count() < 2 || name.chars().count() > 60 {
         return Err(AppError::new("error.category_name"));
@@ -74,6 +74,7 @@ pub fn create_category(actor: &Actor, db: &Db, name: &str) -> AppResult<Category
     }
     let now = now_ms();
     let id = db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         if categories::name_taken(tx, name, &normalized, None)? {
             return Err(AppError::new("error.category_exists"));
         }
@@ -95,7 +96,6 @@ pub fn create_category(actor: &Actor, db: &Db, name: &str) -> AppResult<Category
 }
 
 pub fn rename_category(actor: &Actor, db: &Db, id: i64, name: &str) -> AppResult<()> {
-    crate::services::users::require_active_user(db, actor)?;
     let name = name.trim();
     if name.chars().count() < 2 || name.chars().count() > 60 {
         return Err(AppError::new("error.category_name"));
@@ -106,6 +106,7 @@ pub fn rename_category(actor: &Actor, db: &Db, id: i64, name: &str) -> AppResult
     }
     let now = now_ms();
     db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         let existing =
             categories::find(tx, id)?.ok_or_else(|| AppError::new("error.category_missing"))?;
         if categories::name_taken(tx, name, &normalized, Some(id))? {
@@ -128,9 +129,9 @@ pub fn rename_category(actor: &Actor, db: &Db, id: i64, name: &str) -> AppResult
 }
 
 pub fn set_category_active(actor: &Actor, db: &Db, id: i64, active: bool) -> AppResult<()> {
-    crate::services::users::require_active_user(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         let existing =
             categories::find(tx, id)?.ok_or_else(|| AppError::new("error.category_missing"))?;
         if !active && categories::active_product_count(tx, id)? > 0 {
@@ -199,10 +200,10 @@ pub fn browse_for_sale(db: &Db, category_id: Option<i64>, limit: i64) -> AppResu
 }
 
 pub fn create_product(actor: &Actor, db: &Db, new: NewProduct) -> AppResult<Product> {
-    crate::services::users::require_active_user(db, actor)?;
     let new = new.validate()?;
     let now = now_ms();
     let id = db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         let sku = match &new.sku {
             Some(sku) => sku.clone(),
             None => products::next_sku(tx)?,
@@ -278,10 +279,10 @@ pub fn create_product(actor: &Actor, db: &Db, new: NewProduct) -> AppResult<Prod
 }
 
 pub fn update_product(actor: &Actor, db: &Db, id: i64, edit: ProductEdit) -> AppResult<Product> {
-    crate::services::users::require_active_user(db, actor)?;
     let edit = edit.validate()?;
     let now = now_ms();
     db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         let old = products::find(tx, id)?.ok_or_else(|| AppError::new("error.product_missing"))?;
         if products::exists_sku(tx, &edit.sku, Some(id))? {
             return Err(AppError::new("error.sku_taken"));
@@ -349,9 +350,9 @@ pub fn update_product(actor: &Actor, db: &Db, id: i64, edit: ProductEdit) -> App
 }
 
 pub fn set_product_active(actor: &Actor, db: &Db, id: i64, active: bool) -> AppResult<()> {
-    crate::services::users::require_active_user(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         let product =
             products::find(tx, id)?.ok_or_else(|| AppError::new("error.product_missing"))?;
         if active {
@@ -377,7 +378,6 @@ pub fn set_product_active(actor: &Actor, db: &Db, id: i64, active: bool) -> AppR
 }
 
 pub fn set_product_image(actor: &Actor, db: &Db, id: i64, bytes: &[u8]) -> AppResult<String> {
-    crate::services::users::require_active_user(db, actor)?;
     let processed = images::process(bytes)?;
     let now = now_ms();
     let image = crate::domain::product::ProductImage {
@@ -387,6 +387,7 @@ pub fn set_product_image(actor: &Actor, db: &Db, id: i64, bytes: &[u8]) -> AppRe
         height: processed.height,
     };
     db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         products::find(tx, id)?.ok_or_else(|| AppError::new("error.product_missing"))?;
         products::upsert_image(tx, id, &image, now)?;
         audit::log(
@@ -418,9 +419,9 @@ pub fn next_sku(db: &Db) -> AppResult<String> {
 }
 
 pub fn rebuild_search_index(actor: &Actor, db: &Db) -> AppResult<i64> {
-    crate::services::users::require_active_user(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         let mut count = 0i64;
         for (id, name, description, sku, barcode, category) in
             products::all_products_for_search(tx)?
@@ -449,5 +450,91 @@ pub fn rebuild_search_index(actor: &Actor, db: &Db) -> AppResult<i64> {
             now,
         )?;
         Ok(count)
+    })
+}
+
+pub fn delete_product(
+    actor: &Actor,
+    db: &Db,
+    hasher: &PasswordHasher,
+    current_password: &str,
+    product_id: i64,
+    reason: &str,
+) -> AppResult<()> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(AppError::new("error.reason_required"));
+    }
+    crate::services::auth::require_current_password(db, hasher, actor.user_id, current_password)?;
+    let now = now_ms();
+    db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
+        let product = products::find(tx, product_id)?
+            .ok_or_else(|| AppError::new("error.product_missing"))?;
+        if stock::ledger_mismatches(tx)?
+            .iter()
+            .any(|item| item.product_id == product_id)
+        {
+            return Err(AppError::new("error.product_ledger_mismatch"));
+        }
+        let outstanding_returnable: i64 = tx
+            .query_row(
+                "SELECT COALESCE(CAST(SUM(quantity - refunded_quantity) AS INTEGER), 0)
+                 FROM sale_items WHERE original_product_id = ?1
+                   AND refunded_quantity < quantity",
+                [product_id],
+                |row| row.get(0),
+            )
+            .map_err(AppError::from)?;
+        let revoked_keys = stock_keys::revoke_for_product(tx, product_id, actor.user_id, now)?;
+        let deletion_movement_id = if product.stock_qty > 0 {
+            stock::write_movement(
+                tx,
+                product_id,
+                -product.stock_qty,
+                MovementType::Deletion,
+                None,
+                None,
+                actor.user_id,
+                Some(reason),
+                now,
+            )?;
+            let id: i64 = tx
+                .query_row("SELECT last_insert_rowid()", [], |row| row.get(0))
+                .map_err(AppError::from)?;
+            Some(id)
+        } else {
+            None
+        };
+        products::insert_tombstone(
+            tx,
+            &product,
+            actor.user_id,
+            now,
+            reason,
+            deletion_movement_id,
+        )?;
+        products::delete_image(tx, product_id)?;
+        products::delete_product_row(tx, product_id)?;
+        audit::log(
+            tx,
+            Some(actor.user_id),
+            "product_deleted",
+            "product",
+            Some(&product_id.to_string()),
+            Some(serde_json::json!({
+                "sku": product.sku,
+                "barcode": product.barcode,
+                "name": product.name,
+                "stock_at_deletion": product.stock_qty,
+                "outstanding_returnable": outstanding_returnable,
+                "revoked_keys": revoked_keys,
+                "deletion_movement_id": deletion_movement_id,
+                "reason": reason
+            })),
+            actor.shift_id,
+            now,
+        )?;
+        Ok(())
     })
 }

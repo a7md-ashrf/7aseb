@@ -36,6 +36,7 @@ pub fn Sidebar() -> Element {
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let user = state.user();
+    let is_admin = state.is_admin();
     let products_active = matches!(
         route,
         Route::Products {} | Route::ProductNew {} | Route::ProductEdit { .. }
@@ -61,18 +62,22 @@ pub fn Sidebar() -> Element {
                 NavItem { route: Route::Products {}, label: tr("nav.products").to_string(), icon: "package", active: products_active }
                 NavItem { route: Route::Categories {}, label: tr("nav.categories").to_string(), icon: "tags", active: matches!(route, Route::Categories {}) }
                 NavItem { route: Route::Inventory {}, label: tr("nav.inventory").to_string(), icon: "boxes", active: matches!(route, Route::Inventory {}) }
+                NavItem { route: Route::StockAuthorizationPage {}, label: tr("stock_authorizations").to_string(), icon: "key-round", active: matches!(route, Route::StockAuthorizationPage {}) }
 
                 p { class: "nav-group-label", "{tr(\"nav.inventory_group\")}" }
                 NavItem { route: Route::Sales {}, label: tr("nav.sales").to_string(), icon: "receipt", active: matches!(route, Route::Sales {} | Route::SaleDetailPage { .. }) }
+                NavItem { route: Route::DebtsPage {}, label: tr("debts").to_string(), icon: "wallet", active: matches!(route, Route::DebtsPage {} | Route::DebtDetailPage { .. }) }
                 NavItem { route: Route::ReportsPage {}, label: tr("nav.reports").to_string(), icon: "bar-chart-3", active: matches!(route, Route::ReportsPage {}) }
 
                 p { class: "nav-group-label", "{tr(\"nav.administration\")}" }
                 NavItem { route: Route::Dashboard {}, label: tr("nav.dashboard").to_string(), icon: "layout-dashboard", active: matches!(route, Route::Dashboard {}) }
-                NavItem { route: Route::Users {}, label: tr("nav.users").to_string(), icon: "users", active: matches!(route, Route::Users {}) }
-                NavItem { route: Route::SettingsPage {}, label: tr("nav.settings").to_string(), icon: "settings", active: matches!(route, Route::SettingsPage {}) }
-                NavItem { route: Route::BackupsPage {}, label: tr("nav.backups").to_string(), icon: "database-backup", active: matches!(route, Route::BackupsPage {}) }
-                NavItem { route: Route::AuditPage {}, label: tr("nav.audit").to_string(), icon: "clipboard-list", active: matches!(route, Route::AuditPage {}) }
-                NavItem { route: Route::DiagnosticsPage {}, label: tr("nav.diagnostics").to_string(), icon: "activity", active: matches!(route, Route::DiagnosticsPage {}) }
+                if is_admin {
+                    NavItem { route: Route::Users {}, label: tr("nav.users").to_string(), icon: "users", active: matches!(route, Route::Users {}) }
+                    NavItem { route: Route::SettingsPage {}, label: tr("nav.settings").to_string(), icon: "settings", active: matches!(route, Route::SettingsPage {}) }
+                    NavItem { route: Route::BackupsPage {}, label: tr("nav.backups").to_string(), icon: "database-backup", active: matches!(route, Route::BackupsPage {}) }
+                    NavItem { route: Route::AuditPage {}, label: tr("nav.audit").to_string(), icon: "clipboard-list", active: matches!(route, Route::AuditPage {}) }
+                    NavItem { route: Route::DiagnosticsPage {}, label: tr("nav.diagnostics").to_string(), icon: "activity", active: matches!(route, Route::DiagnosticsPage {}) }
+                }
                 NavItem { route: Route::Account {}, label: tr("nav.account").to_string(), icon: "user-cog", active: matches!(route, Route::Account {}) }
             }
             div { class: "sidebar-footer",

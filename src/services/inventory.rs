@@ -14,7 +14,6 @@ pub fn adjust(
     reason: &str,
     movement_type: MovementType,
 ) -> AppResult<Product> {
-    crate::services::users::require_active_user(db, actor)?;
     let reason = reason.trim();
     if reason.is_empty() {
         return Err(AppError::new("error.reason_required"));
@@ -24,6 +23,7 @@ pub fn adjust(
     }
     let now = now_ms();
     db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         let product = products::find(tx, product_id)?
             .ok_or_else(|| AppError::new("error.product_missing"))?;
         let new_balance = stock::write_movement(
@@ -72,7 +72,6 @@ pub fn set_stock(
     reason: &str,
     stocktake: bool,
 ) -> AppResult<Product> {
-    crate::services::users::require_active_user(db, actor)?;
     if new_stock < 0 {
         return Err(AppError::new("error.negative_value"));
     }
@@ -82,6 +81,7 @@ pub fn set_stock(
     }
     let now = now_ms();
     db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         let product = products::find(tx, product_id)?
             .ok_or_else(|| AppError::new("error.product_missing"))?;
         let delta = new_stock
@@ -162,9 +162,9 @@ pub fn reconciliation(actor: &Actor, db: &Db) -> AppResult<Vec<stock::LedgerMism
 }
 
 pub fn repair_reconciliation(actor: &Actor, db: &Db) -> AppResult<usize> {
-    crate::services::users::require_active_user(db, actor)?;
     let now = now_ms();
     db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         let mismatches = stock::ledger_mismatches(tx)?;
         for mismatch in &mismatches {
             if mismatch.ledger_sum >= 0 {
@@ -181,9 +181,13 @@ pub fn repair_reconciliation(actor: &Actor, db: &Db) -> AppResult<usize> {
                 stock::sync_cached_stock(tx, mismatch.product_id, 0, now)?;
                 tx.execute(
                     "INSERT INTO stock_movements(
-                        product_id, delta, balance_after, movement_type, sale_id, return_id,
+                        original_product_id, product_id, product_name_snapshot, product_sku_snapshot,
+                        delta, balance_after, movement_type, sale_id, return_id,
                         actor_id, reason, created_at
-                     ) VALUES (?1, ?2, 0, 'adjustment', NULL, NULL, ?3, ?4, ?5)",
+                     ) VALUES (?1, ?1,
+                        (SELECT name FROM products WHERE id = ?1),
+                        (SELECT sku FROM products WHERE id = ?1),
+                        ?2, 0, 'adjustment', NULL, NULL, ?3, ?4, ?5)",
                     rusqlite::params![
                         mismatch.product_id,
                         balancing_delta,

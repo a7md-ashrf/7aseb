@@ -19,7 +19,16 @@ fn map_sale(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sale> {
         discount_total_minor: row.get(6)?,
         tax_total_minor: row.get(7)?,
         total_minor: row.get(8)?,
-        payment_method: PaymentMethod::parse(&row.get::<_, String>(9)?),
+        payment_method: PaymentMethod::parse(&row.get::<_, String>(9)?).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                9,
+                rusqlite::types::Type::Text,
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "invalid sale payment method",
+                )),
+            )
+        })?,
         cash_received_minor: row.get(10)?,
         change_minor: row.get(11)?,
         status: SaleStatus::parse(&row.get::<_, String>(12)?),
@@ -31,26 +40,28 @@ fn map_sale(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sale> {
     })
 }
 
-const ITEM_COLUMNS: &str = "id, sale_id, product_id, name_snapshot, sku_snapshot, unit_snapshot,
-    unit_price_minor, discount_minor, quantity, tax_minor, final_amount_minor,
+const ITEM_COLUMNS: &str =
+    "id, sale_id, original_product_id, product_id, name_snapshot, sku_snapshot,
+    unit_snapshot, unit_price_minor, discount_minor, quantity, tax_minor, final_amount_minor,
     cost_snapshot_minor, refunded_quantity, refunded_amount_minor";
 
 fn map_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<SaleItem> {
     Ok(SaleItem {
         id: row.get(0)?,
         sale_id: row.get(1)?,
-        product_id: row.get(2)?,
-        name_snapshot: row.get(3)?,
-        sku_snapshot: row.get(4)?,
-        unit_snapshot: row.get(5)?,
-        unit_price_minor: row.get(6)?,
-        discount_minor: row.get(7)?,
-        quantity: row.get(8)?,
-        tax_minor: row.get(9)?,
-        final_amount_minor: row.get(10)?,
-        cost_snapshot_minor: row.get(11)?,
-        refunded_quantity: row.get(12)?,
-        refunded_amount_minor: row.get(13)?,
+        original_product_id: row.get(2)?,
+        product_id: row.get(3)?,
+        name_snapshot: row.get(4)?,
+        sku_snapshot: row.get(5)?,
+        unit_snapshot: row.get(6)?,
+        unit_price_minor: row.get(7)?,
+        discount_minor: row.get(8)?,
+        quantity: row.get(9)?,
+        tax_minor: row.get(10)?,
+        final_amount_minor: row.get(11)?,
+        cost_snapshot_minor: row.get(12)?,
+        refunded_quantity: row.get(13)?,
+        refunded_amount_minor: row.get(14)?,
     })
 }
 
@@ -104,10 +115,10 @@ pub fn insert(conn: &Connection, sale: &SaleInsert<'_>) -> AppResult<i64> {
 pub fn insert_item(conn: &Connection, sale_id: i64, line: &PricedLine) -> AppResult<i64> {
     conn.execute(
         "INSERT INTO sale_items(
-            sale_id, product_id, name_snapshot, sku_snapshot, unit_snapshot,
+            sale_id, original_product_id, product_id, name_snapshot, sku_snapshot, unit_snapshot,
             unit_price_minor, discount_minor, quantity, tax_minor, final_amount_minor,
             cost_snapshot_minor, refunded_quantity, refunded_amount_minor
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 0)",
+         ) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 0)",
         params![
             sale_id,
             line.product_id,
@@ -159,7 +170,8 @@ pub fn detail(conn: &Connection, sale_id: i64) -> AppResult<Option<SaleDetail>> 
         return Ok(None);
     };
     let items = items(conn, sale_id)?;
-    Ok(Some(SaleDetail { sale, items }))
+    let debt = crate::data::debts::find_by_sale(conn, sale_id)?;
+    Ok(Some(SaleDetail { sale, items, debt }))
 }
 
 pub struct SaleFilter {

@@ -118,6 +118,20 @@ pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<
 
     db.txn(|tx| {
         crate::data::users::verify_actor(tx, actor)?;
+        if request.payment_method == PaymentMethod::Credit {
+            let credit = request
+                .credit
+                .as_ref()
+                .ok_or_else(|| AppError::new("error.debt_invalid"))?;
+            if let Some(existing) = crate::data::debts::find_by_operation(
+                tx,
+                actor.user_id,
+                &credit.client_operation_id,
+            )? {
+                return sales::detail(tx, existing.sale_id)?
+                    .ok_or_else(|| AppError::new("error.sale_missing"));
+            }
+        }
         // AUD-12: read authoritative settings inside the transaction rather
         // than trusting `&Settings` captured from UI state outside it.
         let settings = crate::data::settings::load(tx)?;
@@ -181,6 +195,12 @@ pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<
                 (Some(received), Some(received - priced.total_minor))
             }
             PaymentMethod::Card => (None, None),
+            PaymentMethod::Credit => {
+                if request.credit.is_none() {
+                    return Err(AppError::new("error.debt_invalid"));
+                }
+                (None, None)
+            }
         };
 
         let receipt_no =
@@ -223,6 +243,20 @@ pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<
                 actor.user_id,
                 Some(&receipt_no),
                 now,
+            )?;
+        }
+
+        if request.payment_method == PaymentMethod::Credit {
+            let credit = request
+                .credit
+                .as_ref()
+                .ok_or_else(|| AppError::new("error.debt_invalid"))?;
+            crate::services::debts::create_for_sale(
+                tx,
+                actor,
+                sale_id,
+                priced.total_minor,
+                credit,
             )?;
         }
 

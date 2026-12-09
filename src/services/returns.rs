@@ -19,7 +19,8 @@ pub fn lookup_by_receipt(actor: &Actor, db: &Db, receipt_no: &str) -> AppResult<
     let sale = sales::find_by_receipt(&conn, receipt_no)?
         .ok_or_else(|| AppError::new("error.sale_not_found"))?;
     let items = sales::items(&conn, sale.id)?;
-    Ok(SaleDetail { sale, items })
+    let debt = crate::data::debts::find_by_sale(&conn, sale.id)?;
+    Ok(SaleDetail { sale, items, debt })
 }
 
 pub fn search_sales(actor: &Actor, db: &Db, query: &str) -> AppResult<Vec<Sale>> {
@@ -51,7 +52,8 @@ pub fn find_sale(actor: &Actor, db: &Db, sale_id: i64) -> AppResult<SaleDetail> 
     let sale =
         sales::find_by_id(&conn, sale_id)?.ok_or_else(|| AppError::new("error.sale_not_found"))?;
     let items = sales::items(&conn, sale.id)?;
-    Ok(SaleDetail { sale, items })
+    let debt = crate::data::debts::find_by_sale(&conn, sale.id)?;
+    Ok(SaleDetail { sale, items, debt })
 }
 
 pub fn eligibility(
@@ -60,8 +62,8 @@ pub fn eligibility(
     sale_id: i64,
     receiptless: bool,
 ) -> AppResult<ReturnEligibility> {
-    crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
+    let current_user = crate::data::users::verify_actor(&conn, actor)?;
     let sale =
         sales::find_by_id(&conn, sale_id)?.ok_or_else(|| AppError::new("error.sale_not_found"))?;
     if !sale.status.can_return() {
@@ -77,24 +79,39 @@ pub fn eligibility(
         }
         lines.push(ReturnableLine {
             sale_item_id: item.id,
-            product_id: item.product_id,
+            product_id: item.original_product_id,
             name: item.name_snapshot.clone(),
             sold_quantity: item.quantity,
             remaining_quantity: item.remaining_quantity(),
             final_amount_minor: item.final_amount_minor,
             remaining_amount_minor: item.remaining_amount_minor(),
             max_refund_minor: item.remaining_amount_minor(),
+            product_available: item.product_id.is_some(),
         });
     }
     if lines.is_empty() {
         return Err(AppError::new("error.sale_fully_refunded"));
     }
+    let has_returnable_product = lines.iter().any(|line| line.product_available);
+    let can_process = has_returnable_product
+        && (current_user.role.is_admin() || (!is_late && sale.return_deadline_at.is_some()));
+    let denial_key = if !has_returnable_product {
+        Some("error.product_deleted".to_string())
+    } else if can_process {
+        None
+    } else if is_late {
+        Some("error.return_late".to_string())
+    } else {
+        Some("error.return_deadline_missing".to_string())
+    };
     Ok(ReturnEligibility {
         sale_id,
         receipt_no: sale.receipt_no,
         deadline_at: sale.return_deadline_at,
         is_late,
         is_receiptless: receiptless,
+        can_process,
+        denial_key,
         lines,
     })
 }
@@ -113,7 +130,7 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
     let business = business_date(now);
 
     db.txn(|tx| {
-        crate::data::users::verify_actor(tx, actor)?;
+        let current_user = crate::data::users::verify_actor(tx, actor)?;
         let open =
             shifts::current_open(tx)?.ok_or_else(|| AppError::new("error.no_active_shift"))?;
         if open.id != shift_id || open.user_id != actor.user_id {
@@ -130,6 +147,14 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
         let now_items: std::collections::HashMap<i64, _> =
             items.iter().map(|item| (item.id, item)).collect();
         let is_late = sale.return_deadline_at.map(|d| now > d).unwrap_or(false);
+        if !current_user.role.is_admin() {
+            if is_late {
+                return Err(AppError::new("error.return_late"));
+            }
+            if sale.return_deadline_at.is_none() {
+                return Err(AppError::new("error.return_deadline_missing"));
+            }
+        }
 
         let mut seen = HashSet::new();
         let mut selections = Vec::new();
@@ -144,6 +169,9 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
             let item = now_items
                 .get(sale_item_id)
                 .ok_or_else(|| AppError::new("error.return_invalid_line"))?;
+            if item.product_id.is_none() {
+                return Err(AppError::new("error.product_deleted"));
+            }
             if *quantity > item.remaining_quantity() {
                 return Err(AppError::new("error.return_quantity"));
             }
@@ -187,7 +215,7 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
             sales::apply_refund(tx, item.id, *quantity, *refund)?;
             stock::write_movement(
                 tx,
-                item.product_id,
+                item.original_product_id,
                 *quantity,
                 MovementType::Return,
                 None,
@@ -211,6 +239,39 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
             SaleStatus::Completed
         };
         sales::update_status(tx, sale.id, status)?;
+
+        match sale.payment_method {
+            crate::domain::sale::PaymentMethod::Cash => {
+                returns_repo::insert_settlement(
+                    tx,
+                    return_id,
+                    crate::domain::returns::ReturnSettlementKind::Cash,
+                    total_minor,
+                    None,
+                )?;
+            }
+            crate::domain::sale::PaymentMethod::Card => {
+                returns_repo::insert_settlement(
+                    tx,
+                    return_id,
+                    crate::domain::returns::ReturnSettlementKind::Card,
+                    total_minor,
+                    None,
+                )?;
+            }
+            crate::domain::sale::PaymentMethod::Credit => {
+                let debt = crate::data::debts::find_by_sale(tx, sale.id)?
+                    .ok_or_else(|| AppError::new("error.debt_missing"))?;
+                crate::services::debts::apply_credit_return(
+                    tx,
+                    actor,
+                    debt.id,
+                    return_id,
+                    total_minor,
+                    request.monetary_refund_method,
+                )?;
+            }
+        }
 
         audit::log(
             tx,

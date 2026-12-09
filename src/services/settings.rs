@@ -64,10 +64,10 @@ pub fn validate(settings: &Settings) -> AppResult<()> {
 }
 
 pub fn update(actor: &Actor, db: &Db, new_settings: &Settings) -> AppResult<Settings> {
-    crate::services::users::require_active_user(db, actor)?;
     validate(new_settings)?;
     let now = now_ms();
     db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
         let old = settings_repo::load(tx)?;
         let old_map = old.as_map();
         let new_map = new_settings.as_map();

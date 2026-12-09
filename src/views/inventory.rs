@@ -24,6 +24,7 @@ pub fn InventoryPage() -> Element {
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let symbol = state.settings.read().currency_symbol.clone();
+    let is_admin = state.is_admin();
 
     let mut query_input = use_signal(String::new);
     let mut applied_query = use_signal(String::new);
@@ -324,11 +325,13 @@ pub fn InventoryPage() -> Element {
                                 }
                             }
                         }
-                        button {
-                            class: "btn btn-danger",
-                            r#type: "button",
-                            onclick: move |_| show_repair.set(true),
-                            "{tr(\"repair_ledger\")}"
+                        if is_admin {
+                            button {
+                                class: "btn btn-danger",
+                                r#type: "button",
+                                onclick: move |_| show_repair.set(true),
+                                "{tr(\"repair_ledger\")}"
+                            }
                         }
                     }
                 },
@@ -429,11 +432,13 @@ pub fn InventoryPage() -> Element {
                                                             td { dir: "ltr", "{crate::domain::money::format_minor(product.cost_minor)}" }
                                                             td {
                                                                 div { class: "row gap-xs",
-                                                                    button {
-                                                                        class: "btn btn-secondary btn-sm",
-                                                                        r#type: "button",
-                                                                        onclick: move |_| open_adjust(adjust_product.clone()),
-                                                                        "{tr(\"adjust_stock\")}"
+                                                                    if is_admin {
+                                                                        button {
+                                                                            class: "btn btn-secondary btn-sm",
+                                                                            r#type: "button",
+                                                                            onclick: move |_| open_adjust(adjust_product.clone()),
+                                                                            "{tr(\"adjust_stock\")}"
+                                                                        }
                                                                     }
                                                                     button {
                                                                         class: "btn btn-ghost btn-sm",

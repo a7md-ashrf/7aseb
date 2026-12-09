@@ -97,6 +97,46 @@ pub fn SellPage() -> Element {
     let mut payment_error = use_signal(|| Option::<String>::None);
     let mut notices = use_signal(Vec::<String>::new);
     let mut processing = use_signal(|| false);
+    let mut credit_customer_id = use_signal(|| Option::<i64>::None);
+    let mut credit_customer_name = use_signal(String::new);
+    let mut credit_user_id = use_signal(|| Option::<i64>::None);
+    let mut credit_deposit = use_signal(String::new);
+    let mut credit_deposit_method = use_signal(|| PaymentMethod::Cash);
+    let mut credit_cash_received = use_signal(String::new);
+    let mut credit_operation =
+        use_signal(|| format!("credit-{}", crate::platform::clock::now_ms()));
+    let credit_customers = use_resource(move || async move {
+        let actor = state.actor();
+        tokio::task::spawn_blocking(move || {
+            let Some(actor) = actor else {
+                return Ok(Vec::new());
+            };
+            crate::services::debts::customers(&actor, &services().db, "")
+        })
+        .await
+        .unwrap_or_else(|error| {
+            Err(crate::domain::errors::err_detail(
+                "error.database",
+                error.to_string(),
+            ))
+        })
+    });
+    let debtor_users = use_resource(move || async move {
+        let actor = state.actor();
+        tokio::task::spawn_blocking(move || {
+            let Some(actor) = actor else {
+                return Ok(Vec::new());
+            };
+            crate::services::debts::debtor_users(&actor, &services().db)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            Err(crate::domain::errors::err_detail(
+                "error.database",
+                error.to_string(),
+            ))
+        })
+    });
 
     let categories =
         use_resource(move || async move { catalog::list_categories(&services().db, false) });
@@ -231,6 +271,12 @@ pub fn SellPage() -> Element {
         let total = quote(&state.cart.read(), state.settings.read().tax_config()).total_minor;
         cash_received.set(crate::domain::money::format_minor(total));
         payment_method.set(PaymentMethod::Cash);
+        credit_customer_id.set(None);
+        credit_customer_name.set(String::new());
+        credit_user_id.set(None);
+        credit_deposit.set(String::new());
+        credit_deposit_method.set(PaymentMethod::Cash);
+        credit_cash_received.set(String::new());
         payment_error.set(None);
         notices.set(Vec::new());
         show_payment.set(true);
@@ -273,6 +319,54 @@ pub fn SellPage() -> Element {
                 } else {
                     None
                 };
+                let credit = if method == PaymentMethod::Credit {
+                    let deposit = if credit_deposit.read().trim().is_empty() {
+                        0
+                    } else {
+                        match crate::domain::money::parse_amount(&credit_deposit.read()) {
+                            Some(value) => value.minor(),
+                            None => {
+                                payment_error.set(Some(tr("error.invalid_amount").to_string()));
+                                return;
+                            }
+                        }
+                    };
+                    let deposit_method = if deposit > 0 {
+                        Some(*credit_deposit_method.read())
+                    } else {
+                        None
+                    };
+                    let deposit_cash = if deposit > 0 && deposit_method == Some(PaymentMethod::Cash)
+                    {
+                        match crate::domain::money::parse_amount(&credit_cash_received.read()) {
+                            Some(value) if value.minor() >= deposit => Some(value.minor()),
+                            Some(_) => {
+                                payment_error.set(Some(tr("error.cash_insufficient").to_string()));
+                                return;
+                            }
+                            None => {
+                                payment_error.set(Some(tr("error.invalid_amount").to_string()));
+                                return;
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    Some(crate::domain::sale::CreditSaleRequest {
+                        customer_id: *credit_customer_id.read(),
+                        system_user_id: *credit_user_id.read(),
+                        new_customer_name: Some(credit_customer_name.read().clone())
+                            .filter(|name| !name.trim().is_empty()),
+                        deposit_amount_minor: deposit,
+                        deposit_method,
+                        cash_received_minor: deposit_cash,
+                        due_at: None,
+                        note: None,
+                        client_operation_id: credit_operation.read().clone(),
+                    })
+                } else {
+                    None
+                };
                 let Some(actor) = state.actor() else {
                     payment_error.set(Some(tr("login_required").to_string()));
                     return;
@@ -282,6 +376,7 @@ pub fn SellPage() -> Element {
                     cart: validation.cart,
                     payment_method: method,
                     cash_received_minor: received,
+                    credit,
                 };
                 let result = checkout::checkout(&actor, &services().db, &request);
                 processing.set(false);
@@ -292,6 +387,8 @@ pub fn SellPage() -> Element {
                         show_payment.set(false);
                         notices.set(Vec::new());
                         receipt.set(Some(detail));
+                        credit_operation
+                            .set(format!("credit-{}", crate::platform::clock::now_ms()));
                         results.restart();
                         focus_search();
                         if settings_now.receipt_print_automatically {
@@ -616,6 +713,12 @@ pub fn SellPage() -> Element {
                             onclick: move |_| payment_method.set(PaymentMethod::Card),
                             "{tr(\"card\")}"
                         }
+                        button {
+                            class: if *payment_method.read() == PaymentMethod::Credit { "active" } else { "" },
+                            r#type: "button",
+                            onclick: move |_| payment_method.set(PaymentMethod::Credit),
+                            "{tr(\"credit\")}"
+                        }
                     }
                     if *payment_method.read() == PaymentMethod::Cash {
                         label { class: "field",
@@ -658,8 +761,76 @@ pub fn SellPage() -> Element {
                                 }
                             }
                         }
+                    } else if *payment_method.read() == PaymentMethod::Card {
+                        p { class: "muted small", "{tr(\"card_terminal_note\")}" }
                     } else {
-                        p { class: "muted small", "{tr(\"card_refund_note\")}" }
+                        div { class: "form-grid",
+                            label { class: "field",
+                                span { "{tr(\"customer\")}" }
+                                select {
+                                    value: (*credit_customer_id.read()).map(|id| id.to_string()).unwrap_or_default(),
+                                    onchange: move |event| credit_customer_id.set(event.value().parse::<i64>().ok()),
+                                    option { value: "", "—" }
+                                    if let Some(Ok(items)) = credit_customers() {
+                                        for customer in items {
+                                            option { key: "{customer.id}", value: "{customer.id}", "{customer.name}" }
+                                        }
+                                    }
+                                }
+                            }
+                            label { class: "field",
+                                span { "{tr(\"system_user\")}" }
+                                select {
+                                    value: (*credit_user_id.read()).map(|id| id.to_string()).unwrap_or_default(),
+                                    onchange: move |event| credit_user_id.set(event.value().parse::<i64>().ok()),
+                                    option { value: "", "—" }
+                                    if let Some(Ok(items)) = debtor_users() {
+                                        for (id, name) in items {
+                                            option { key: "{id}", value: "{id}", "{name}" }
+                                        }
+                                    }
+                                }
+                            }
+                            label { class: "field",
+                                span { "{tr(\"new_customer_name\")}" }
+                                input {
+                                    r#type: "text",
+                                    value: "{credit_customer_name}",
+                                    oninput: move |event| credit_customer_name.set(event.value()),
+                                }
+                            }
+                            label { class: "field",
+                                span { "{tr(\"deposit\")}" }
+                                input {
+                                    r#type: "text",
+                                    inputmode: "decimal",
+                                    dir: "ltr",
+                                    value: "{credit_deposit}",
+                                    oninput: move |event| credit_deposit.set(event.value()),
+                                }
+                            }
+                            label { class: "field",
+                                span { "{tr(\"payment_method\")}" }
+                                select {
+                                    value: credit_deposit_method.read().as_str(),
+                                    onchange: move |event| credit_deposit_method.set(PaymentMethod::parse(&event.value()).unwrap_or(PaymentMethod::Cash)),
+                                    option { value: "cash", "{tr(\"cash\")}" }
+                                    option { value: "card", "{tr(\"card\")}" }
+                                }
+                            }
+                            if *credit_deposit_method.read() == PaymentMethod::Cash {
+                                label { class: "field",
+                                    span { "{tr(\"cash_received\")}" }
+                                    input {
+                                        r#type: "text",
+                                        inputmode: "decimal",
+                                        dir: "ltr",
+                                        value: "{credit_cash_received}",
+                                        oninput: move |event| credit_cash_received.set(event.value()),
+                                    }
+                                }
+                            }
+                        }
                     }
                     if !notices.read().is_empty() {
                         div { class: "callout warning",

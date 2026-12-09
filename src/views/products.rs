@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 
 use crate::app::AppState;
 use crate::components::ui::{
-    Badge, ConfirmDialog, EmptyState, FieldError, Icon, MoneyText, PageHeader, Spinner,
+    Badge, ConfirmDialog, EmptyState, FieldError, Icon, Modal, MoneyText, PageHeader, Spinner,
 };
 use crate::data::products::ProductFilter;
 use crate::domain::product::{NewProduct, Product, ProductEdit};
@@ -121,7 +121,11 @@ pub fn ProductsPage() -> Element {
     let mut low_stock_only = use_signal(|| false);
     let tick = use_signal(|| 0u32);
     let mut deactivate_target = use_signal(|| Option::<Product>::None);
+    let mut delete_target = use_signal(|| Option::<Product>::None);
+    let mut delete_password = use_signal(String::new);
+    let mut delete_error = use_signal(|| Option::<String>::None);
     let mut error = use_signal(|| Option::<String>::None);
+    let is_admin = state.is_admin();
 
     let categories = catalog::list_categories(&services().db, true).unwrap_or_default();
 
@@ -190,15 +194,48 @@ pub fn ProductsPage() -> Element {
         }
     };
 
+    let delete_value = delete_target.read().clone();
+    let mut confirm_delete = move || {
+        let Some(actor) = state.actor() else {
+            return;
+        };
+        let Some(product) = delete_target.read().clone() else {
+            return;
+        };
+        let password = delete_password.read().clone();
+        match catalog::delete_product(
+            &actor,
+            &services().db,
+            services().hasher.as_ref(),
+            &password,
+            product.id,
+            "Deleted by administrator",
+        ) {
+            Ok(()) => {
+                delete_target.set(None);
+                delete_password.set(String::new());
+                delete_error.set(None);
+                state.ok("product_deleted");
+                products.restart();
+            }
+            Err(failure) => delete_error.set(Some(tr(&failure.key).to_string())),
+        }
+    };
+
     let toggle_value = deactivate_target.read().clone();
+    let header_actions = if is_admin {
+        rsx! {
+            Link { to: Route::ProductNew {}, class: "btn btn-primary", "{tr(\"new_product\")}" }
+        }
+    } else {
+        rsx! {}
+    };
     rsx! {
         div { class: "page-stack",
             PageHeader {
                 title: tr("nav.products").to_string(),
                 subtitle: Some(tr("products_total").to_string()),
-                actions: rsx! {
-                    Link { to: Route::ProductNew {}, class: "btn btn-primary", "{tr(\"new_product\")}" }
-                },
+                actions: header_actions,
             }
 
             section { class: "card filter-bar",
@@ -310,6 +347,7 @@ pub fn ProductsPage() -> Element {
                                             {
                                                 let edit_id = product.id;
                                                 let toggle_product = product.clone();
+                                                let delete_product_target = product.clone();
                                                 let stock_class = if product.stock_qty <= 0 {
                                                     "stock-pill out"
                                                 } else if product.is_low_stock() {
@@ -362,17 +400,29 @@ pub fn ProductsPage() -> Element {
                                                         }
                                                         td {
                                                             div { class: "row gap-xs",
-                                                                Link {
-                                                                    to: Route::ProductEdit { id: edit_id },
-                                                                    class: "btn btn-ghost btn-sm",
-                                                                    Icon { name: "pencil", size: 14 }
-                                                                    "{tr(\"edit\")}"
-                                                                }
-                                                                button {
-                                                                    class: if toggle_product.is_active { "btn btn-ghost btn-sm danger-text" } else { "btn btn-ghost btn-sm" },
-                                                                    r#type: "button",
-                                                                    onclick: move |_| deactivate_target.set(Some(toggle_product.clone())),
-                                                                    if toggle_product.is_active { "{tr(\"deactivate\")}" } else { "{tr(\"activate\")}" }
+                                                                if is_admin {
+                                                                    Link {
+                                                                        to: Route::ProductEdit { id: edit_id },
+                                                                        class: "btn btn-ghost btn-sm",
+                                                                        Icon { name: "pencil", size: 14 }
+                                                                        "{tr(\"edit\")}"
+                                                                    }
+                                                                    button {
+                                                                        class: if toggle_product.is_active { "btn btn-ghost btn-sm danger-text" } else { "btn btn-ghost btn-sm" },
+                                                                        r#type: "button",
+                                                                        onclick: move |_| deactivate_target.set(Some(toggle_product.clone())),
+                                                                        if toggle_product.is_active { "{tr(\"deactivate\")}" } else { "{tr(\"activate\")}" }
+                                                                    }
+                                                                    button {
+                                                                        class: "btn btn-ghost btn-sm danger-text",
+                                                                        r#type: "button",
+                                                                        onclick: move |_| {
+                                                                            delete_password.set(String::new());
+                                                                            delete_error.set(None);
+                                                                            delete_target.set(Some(delete_product_target.clone()));
+                                                                        },
+                                                                        "{tr(\"product_delete\")}"
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -397,6 +447,39 @@ pub fn ProductsPage() -> Element {
                 danger: product.is_active,
                 on_confirm: move |_| toggle_active(),
                 on_cancel: move |_| deactivate_target.set(None),
+            }
+        }
+        if let Some(product) = delete_value {
+            Modal {
+                title: tr("product_delete").to_string(),
+                on_close: move |_| delete_target.set(None),
+                div { class: "page-stack",
+                    p { "{product.name} ({product.sku})" }
+                    div { class: "callout warning", "{tr(\"product_delete_warning\")}" }
+                    label { class: "field",
+                        span { "{tr(\"current_password\")}" }
+                        input {
+                            r#type: "password",
+                            value: "{delete_password}",
+                            oninput: move |event| delete_password.set(event.value()),
+                        }
+                    }
+                    FieldError { message: delete_error.read().clone() }
+                    div { class: "row gap-sm",
+                        button {
+                            class: "btn btn-secondary",
+                            r#type: "button",
+                            onclick: move |_| delete_target.set(None),
+                            "{tr(\"cancel\")}"
+                        }
+                        button {
+                            class: "btn btn-danger",
+                            r#type: "button",
+                            onclick: move |_| confirm_delete(),
+                            "{tr(\"product_delete\")}"
+                        }
+                    }
+                }
             }
         }
     }

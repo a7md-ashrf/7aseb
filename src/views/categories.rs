@@ -12,6 +12,7 @@ pub fn CategoriesPage() -> Element {
     let mut state = use_context::<AppState>();
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
+    let is_admin = state.is_admin();
 
     let mut refresh = use_signal(|| 0u32);
     let mut show_new = use_signal(|| false);
@@ -111,23 +112,28 @@ pub fn CategoriesPage() -> Element {
 
     let rename_target_value = rename_target.read().clone();
     let toggle_target_value = toggle_target.read().clone();
+    let header_actions = if is_admin {
+        rsx! {
+            button {
+                class: "btn btn-primary",
+                r#type: "button",
+                onclick: move |_| {
+                    new_name.set(String::new());
+                    modal_error.set(None);
+                    show_new.set(true);
+                },
+                "{tr(\"new_category\")}"
+            }
+        }
+    } else {
+        rsx! {}
+    };
     rsx! {
         div { class: "page-stack",
             PageHeader {
                 title: tr("nav.categories").to_string(),
                 subtitle: Some(tr("category_name").to_string()),
-                actions: rsx! {
-                    button {
-                        class: "btn btn-primary",
-                        r#type: "button",
-                        onclick: move |_| {
-                            new_name.set(String::new());
-                            modal_error.set(None);
-                            show_new.set(true);
-                        },
-                        "{tr(\"new_category\")}"
-                    }
-                },
+                actions: header_actions,
             }
 
             FieldError { message: error.read().clone() }
@@ -171,23 +177,25 @@ pub fn CategoriesPage() -> Element {
                                                         Badge { label: tr("inactive").to_string(), tone: Some("neutral".to_string()) }
                                                     }
                                                 }
-                                                div { class: "category-card-foot",
-                                                    button {
-                                                        class: "btn btn-ghost btn-sm",
-                                                        r#type: "button",
-                                                        onclick: move |_| {
-                                                            rename_value.set(rename_item.name.clone());
-                                                            rename_target.set(Some(rename_item.clone()));
-                                                            modal_error.set(None);
-                                                        },
-                                                        Icon { name: "pencil", size: 14 }
-                                                        "{tr(\"rename\")}"
-                                                    }
-                                                    button {
-                                                        class: if toggle_item.is_active { "btn btn-ghost btn-sm danger-text" } else { "btn btn-ghost btn-sm" },
-                                                        r#type: "button",
-                                                        onclick: move |_| toggle_target.set(Some(toggle_item.clone())),
-                                                        if toggle_item.is_active { "{tr(\"deactivate\")}" } else { "{tr(\"activate\")}" }
+                                                if is_admin {
+                                                    div { class: "category-card-foot",
+                                                        button {
+                                                            class: "btn btn-ghost btn-sm",
+                                                            r#type: "button",
+                                                            onclick: move |_| {
+                                                                rename_value.set(rename_item.name.clone());
+                                                                rename_target.set(Some(rename_item.clone()));
+                                                                modal_error.set(None);
+                                                            },
+                                                            Icon { name: "pencil", size: 14 }
+                                                            "{tr(\"rename\")}"
+                                                        }
+                                                        button {
+                                                            class: if toggle_item.is_active { "btn btn-ghost btn-sm danger-text" } else { "btn btn-ghost btn-sm" },
+                                                            r#type: "button",
+                                                            onclick: move |_| toggle_target.set(Some(toggle_item.clone())),
+                                                            if toggle_item.is_active { "{tr(\"deactivate\")}" } else { "{tr(\"activate\")}" }
+                                                        }
                                                     }
                                                 }
                                             }

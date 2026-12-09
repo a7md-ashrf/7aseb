@@ -10,6 +10,7 @@ pub enum MovementType {
     Adjustment,
     Stocktake,
     Damage,
+    Deletion,
 }
 
 impl MovementType {
@@ -21,6 +22,7 @@ impl MovementType {
             MovementType::Adjustment => "adjustment",
             MovementType::Stocktake => "stocktake",
             MovementType::Damage => "damage",
+            MovementType::Deletion => "deletion",
         }
     }
 
@@ -31,6 +33,7 @@ impl MovementType {
             "adjustment" => MovementType::Adjustment,
             "stocktake" => MovementType::Stocktake,
             "damage" => MovementType::Damage,
+            "deletion" => MovementType::Deletion,
             _ => MovementType::Initial,
         }
     }
@@ -39,7 +42,8 @@ impl MovementType {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StockMovement {
     pub id: i64,
-    pub product_id: i64,
+    pub product_id: Option<i64>,
+    pub original_product_id: i64,
     pub product_name: String,
     pub sku: String,
     pub delta: i64,
@@ -97,9 +101,12 @@ pub fn write_movement(
     }
     conn.execute(
         "INSERT INTO stock_movements(
-            product_id, delta, balance_after, movement_type, sale_id, return_id,
-            actor_id, reason, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            original_product_id, product_id, product_name_snapshot, product_sku_snapshot,
+            delta, balance_after, movement_type, sale_id, return_id, actor_id, reason, created_at
+         ) VALUES (?1, ?1,
+             (SELECT name FROM products WHERE id = ?1),
+             (SELECT sku FROM products WHERE id = ?1),
+             ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             product_id,
             delta,
@@ -140,22 +147,24 @@ pub fn sync_cached_stock(
 fn map_movement(row: &rusqlite::Row<'_>) -> rusqlite::Result<StockMovement> {
     Ok(StockMovement {
         id: row.get(0)?,
-        product_id: row.get(1)?,
-        product_name: row.get(2)?,
-        sku: row.get(3)?,
-        delta: row.get(4)?,
-        balance_after: row.get(5)?,
-        movement_type: MovementType::parse(&row.get::<_, String>(6)?),
-        sale_id: row.get(7)?,
-        return_id: row.get(8)?,
-        actor_id: row.get(9)?,
-        actor_name: row.get(10)?,
-        reason: row.get(11)?,
-        created_at: row.get(12)?,
+        original_product_id: row.get(1)?,
+        product_id: row.get(2)?,
+        product_name: row.get(3)?,
+        sku: row.get(4)?,
+        delta: row.get(5)?,
+        balance_after: row.get(6)?,
+        movement_type: MovementType::parse(&row.get::<_, String>(7)?),
+        sale_id: row.get(8)?,
+        return_id: row.get(9)?,
+        actor_id: row.get(10)?,
+        actor_name: row.get(11)?,
+        reason: row.get(12)?,
+        created_at: row.get(13)?,
     })
 }
 
-const MOVEMENT_COLUMNS: &str = "m.id, m.product_id, p.name, p.sku, m.delta, m.balance_after,
+const MOVEMENT_COLUMNS: &str = "m.id, m.original_product_id, m.product_id,
+    m.product_name_snapshot, m.product_sku_snapshot, m.delta, m.balance_after,
     m.movement_type, m.sale_id, m.return_id, m.actor_id, u.display_name, m.reason, m.created_at";
 
 pub fn list_for_product(
@@ -165,9 +174,8 @@ pub fn list_for_product(
 ) -> AppResult<Vec<StockMovement>> {
     let sql = format!(
         "SELECT {MOVEMENT_COLUMNS} FROM stock_movements m
-         JOIN products p ON p.id = m.product_id
          JOIN users u ON u.id = m.actor_id
-         WHERE m.product_id = ?1 ORDER BY m.created_at DESC, m.id DESC LIMIT ?2"
+         WHERE m.original_product_id = ?1 ORDER BY m.created_at DESC, m.id DESC LIMIT ?2"
     );
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
     let rows = stmt
@@ -179,7 +187,6 @@ pub fn list_for_product(
 pub fn list_recent(conn: &Connection, limit: i64) -> AppResult<Vec<StockMovement>> {
     let sql = format!(
         "SELECT {MOVEMENT_COLUMNS} FROM stock_movements m
-         JOIN products p ON p.id = m.product_id
          JOIN users u ON u.id = m.actor_id
          ORDER BY m.created_at DESC, m.id DESC LIMIT ?1"
     );

@@ -1,3 +1,4 @@
+pub mod debt;
 pub mod errors;
 pub mod money;
 pub mod product;

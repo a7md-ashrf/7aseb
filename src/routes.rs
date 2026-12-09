@@ -43,10 +43,16 @@ pub enum Route {
         Categories {},
         #[route("/inventory")]
         Inventory {},
+        #[route("/stock-authorizations")]
+        StockAuthorizationPage {},
         #[route("/sales")]
         Sales {},
         #[route("/sales/:id")]
         SaleDetailPage { id: i64 },
+        #[route("/debts")]
+        DebtsPage {},
+        #[route("/debts/:id")]
+        DebtDetailPage { id: i64 },
         #[route("/users")]
         Users {},
         #[route("/settings")]
@@ -134,6 +140,11 @@ fn Inventory() -> Element {
 }
 
 #[component]
+fn StockAuthorizationPage() -> Element {
+    rsx! { views::stock_authorization::StockAuthorizationPage {} }
+}
+
+#[component]
 fn Sales() -> Element {
     rsx! { views::sales::SalesPage {} }
 }
@@ -141,6 +152,16 @@ fn Sales() -> Element {
 #[component]
 fn SaleDetailPage(id: i64) -> Element {
     rsx! { views::sales::SaleDetailPage { sale_id: id } }
+}
+
+#[component]
+fn DebtsPage() -> Element {
+    rsx! { views::debts::DebtsPage {} }
+}
+
+#[component]
+fn DebtDetailPage(id: i64) -> Element {
+    rsx! { views::debts::DebtDetailPage { debt_id: id } }
 }
 
 #[component]

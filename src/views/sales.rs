@@ -165,7 +165,7 @@ pub fn SalesPage() -> Element {
                                     filter.payment = if event.value().is_empty() {
                                         None
                                     } else {
-                                        Some(PaymentMethod::parse(&event.value()))
+                                        PaymentMethod::parse(&event.value())
                                     };
                                 });
                             },

@@ -26,6 +26,7 @@ fn payment_label(lang: crate::i18n::Language, method: PaymentMethod) -> String {
     match method {
         PaymentMethod::Cash => crate::i18n::t(lang, "cash"),
         PaymentMethod::Card => crate::i18n::t(lang, "card"),
+        PaymentMethod::Credit => crate::i18n::t(lang, "credit"),
     }
 }
 
@@ -95,9 +96,25 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
     let mut search_results = use_signal(Vec::<Sale>::new);
     let mut searching = use_signal(|| false);
     let mut show_search = use_signal(|| false);
+    let mut refund_method = use_signal(|| PaymentMethod::Cash);
 
     let current_eligibility = eligibility.read().clone();
     let current_sale = sale.read().clone();
+    let current_outstanding = current_sale
+        .as_ref()
+        .and_then(|detail| detail.debt.as_ref())
+        .map(|debt| debt.outstanding_minor)
+        .unwrap_or(0);
+    let is_credit_sale = current_sale
+        .as_ref()
+        .is_some_and(|detail| detail.sale.payment_method == PaymentMethod::Credit);
+    let can_process = current_eligibility
+        .as_ref()
+        .map(|elig| elig.can_process)
+        .unwrap_or(false);
+    let denial_key = current_eligibility
+        .as_ref()
+        .and_then(|elig| elig.denial_key.clone());
 
     let selected_total = current_eligibility
         .as_ref()
@@ -254,6 +271,11 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                 }
             },
             receiptless: *receiptless.read(),
+            monetary_refund_method: if is_credit_sale {
+                Some(*refund_method.read())
+            } else {
+                None
+            },
         };
         busy.set(true);
         error.set(None);
@@ -481,6 +503,9 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                                                 td { dir: "ltr", "{remaining}" }
                                                 td { dir: "ltr", "{crate::domain::money::format_minor(refund)}" }
                                                 td {
+                                                    if !line.product_available {
+                                                        Badge { label: tr("deleted_product"), tone: Some("danger".to_string()) }
+                                                    } else {
                                                     div { class: "qty-stepper",
                                                         button {
                                                             class: "qty-btn",
@@ -518,6 +543,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                                                             Icon { name: "plus", size: 14 }
                                                         }
                                                     }
+                                                    }
                                                 }
                                             }
                                         }
@@ -547,6 +573,24 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                     }
                 }
 
+                if is_credit_sale {
+                    div { class: "callout warning",
+                        div { class: "summary-row", span { "{tr(\"current_outstanding\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(current_outstanding)}" } }
+                        div { class: "summary-row", span { "{tr(\"debt_reduction\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(selected_total.min(current_outstanding))}" } }
+                        div { class: "summary-row", span { "{tr(\"monetary_refund\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(selected_total.saturating_sub(current_outstanding))}" } }
+                    }
+                    if selected_total > current_outstanding {
+                        label { class: "field",
+                            span { "{tr(\"refund_method\")}" }
+                            select {
+                                value: refund_method.read().as_str(),
+                                onchange: move |event| refund_method.set(PaymentMethod::parse(&event.value()).unwrap_or(PaymentMethod::Cash)),
+                                option { value: "cash", "{tr(\"cash\")}" }
+                                option { value: "card", "{tr(\"card\")}" }
+                            }
+                        }
+                    }
+                }
                 div { class: "return-footer",
                     div { class: "return-total",
                         span { "{tr(\"refund_total\")}" }
@@ -562,11 +606,14 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                         button {
                             class: "btn btn-primary btn-lg",
                             r#type: "button",
-                            disabled: *busy.read() || selected_total <= 0,
+                            disabled: *busy.read() || selected_total <= 0 || !can_process,
                             onclick: move |_| submit(),
                             if *busy.read() { "{tr(\"loading\")}" } else { "{tr(\"process_return\")}" }
                         }
                     }
+                }
+                if let Some(key) = &denial_key {
+                    div { class: "callout danger", "{tr(key)}" }
                 }
                 // Card-refund note only applies to card sales (AUD-08).
                 if current_sale.as_ref().is_some_and(|d| d.sale.payment_method == PaymentMethod::Card) {

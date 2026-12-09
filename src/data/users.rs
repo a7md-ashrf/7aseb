@@ -1,20 +1,32 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::errors::{AppError, AppResult};
-use crate::domain::user::{Actor, User};
+use crate::domain::user::{Actor, Role, User};
 
-const USER_COLUMNS: &str = "id, username, display_name, is_active, must_change_password, \
+const USER_COLUMNS: &str = "id, username, display_name, role, is_active, must_change_password, \
      created_at, last_login_at";
 
 fn map_user(row: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
+    let role_text = row.get::<_, String>(3)?;
+    let role = Role::parse(&role_text).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            3,
+            rusqlite::types::Type::Text,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("invalid user role: {role_text}"),
+            )),
+        )
+    })?;
     Ok(User {
         id: row.get(0)?,
         username: row.get(1)?,
         display_name: row.get(2)?,
-        is_active: row.get::<_, i64>(3)? == 1,
-        must_change_password: row.get::<_, i64>(4)? == 1,
-        created_at: row.get(5)?,
-        last_login_at: row.get(6)?,
+        role,
+        is_active: row.get::<_, i64>(4)? == 1,
+        must_change_password: row.get::<_, i64>(5)? == 1,
+        created_at: row.get(6)?,
+        last_login_at: row.get(7)?,
     })
 }
 
@@ -56,9 +68,19 @@ pub fn verify_actor(conn: &Connection, actor: &Actor) -> AppResult<User> {
     Ok(user)
 }
 
-pub fn count_active_users(conn: &Connection) -> AppResult<i64> {
+pub fn list_active_names(conn: &Connection) -> AppResult<Vec<(i64, String)>> {
+    let mut stmt = conn
+        .prepare("SELECT id, display_name FROM users WHERE is_active = 1 ORDER BY display_name")
+        .map_err(AppError::from)?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(AppError::from)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+}
+
+pub fn count_active_admins(conn: &Connection) -> AppResult<i64> {
     conn.query_row(
-        "SELECT COUNT(*) FROM users WHERE is_active = 1",
+        "SELECT COUNT(*) FROM users WHERE is_active = 1 AND role = 'admin'",
         [],
         |row| row.get(0),
     )
@@ -68,6 +90,7 @@ pub fn count_active_users(conn: &Connection) -> AppResult<i64> {
 pub struct NewUser<'a> {
     pub username: &'a str,
     pub display_name: &'a str,
+    pub role: Role,
     pub password_hash: &'a str,
     pub must_change_password: bool,
     pub created_by: Option<i64>,
@@ -78,11 +101,12 @@ pub fn insert(conn: &Connection, user: NewUser<'_>, now: i64) -> AppResult<i64> 
         "INSERT INTO users(
             username, display_name, password_hash, role, is_active, must_change_password,
             created_at, updated_at, password_changed_at, created_by
-         ) VALUES (?1, ?2, ?3, 'admin', 1, ?4, ?5, ?5, ?5, ?6)",
+         ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?6, ?6, ?7)",
         params![
             user.username,
             user.display_name,
             user.password_hash,
+            user.role.as_str(),
             if user.must_change_password { 1 } else { 0 },
             now,
             user.created_by,
@@ -157,6 +181,15 @@ pub fn set_active(conn: &Connection, id: i64, active: bool, now: i64) -> AppResu
     conn.execute(
         "UPDATE users SET is_active = ?1, updated_at = ?2 WHERE id = ?3",
         params![if active { 1 } else { 0 }, now, id],
+    )
+    .map_err(AppError::from)?;
+    Ok(())
+}
+
+pub fn update_role(conn: &Connection, id: i64, role: Role, now: i64) -> AppResult<()> {
+    conn.execute(
+        "UPDATE users SET role = ?1, updated_at = ?2 WHERE id = ?3",
+        params![role.as_str(), now, id],
     )
     .map_err(AppError::from)?;
     Ok(())
