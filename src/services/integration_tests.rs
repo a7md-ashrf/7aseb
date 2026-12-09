@@ -1,6 +1,6 @@
 use crate::data::db::Db;
 use crate::domain::product::{NewProduct, Product};
-use crate::domain::returns::ReturnRequest;
+use crate::domain::returns::{ReturnDisposition, ReturnRequest, ReturnSelection};
 use crate::domain::sale::{Cart, CheckoutRequest, PaymentMethod, SaleStatus};
 use crate::domain::settings::Settings;
 use crate::domain::user::{Actor, Role, User};
@@ -229,6 +229,7 @@ fn last_active_admin_cannot_be_demoted() {
 fn stock_authorization_is_capped_single_use_and_cashier_bound() {
     let mut fixture = setup();
     let product = create_product(&fixture.db, &fixture.actor, 1_000, 0);
+    let second = create_product(&fixture.db, &fixture.actor, 500, 0);
     let cashier = create_cashier(&fixture, "sara", SECOND_USER_PASSWORD);
     let admin = fixture.actor;
     let expires = crate::platform::clock::now_ms() + 60_000;
@@ -238,8 +239,6 @@ fn stock_authorization_is_capped_single_use_and_cashier_bound() {
         &fixture.hasher,
         FIRST_USER_PASSWORD,
         cashier.id,
-        product.id,
-        5,
         expires,
         2,
     )
@@ -248,35 +247,37 @@ fn stock_authorization_is_capped_single_use_and_cashier_bound() {
 
     login_as(&mut fixture, "sara", SECOND_USER_PASSWORD);
     let cashier_actor = fixture.actor;
-    let over = crate::services::stock_authorization::consume(
-        &cashier_actor,
-        &fixture.db,
-        &fixture.hasher,
-        &code,
-        6,
-        "over cap",
-    )
-    .unwrap_err();
-    assert_eq!(over.key, "error.stock_key_quantity_exceeded");
-
     let updated = crate::services::stock_authorization::consume(
         &cashier_actor,
         &fixture.db,
         &fixture.hasher,
         &code,
-        3,
         "stock delivered",
+        &[(product.id, 3), (second.id, 2)],
     )
     .expect("consume key");
-    assert_eq!(updated.stock_qty, 3);
+    assert_eq!(updated.lines.len(), 2);
+    assert_eq!(updated.total_quantity, 5);
+    assert_eq!(
+        catalog::find_product(&fixture.db, product.id)
+            .unwrap()
+            .stock_qty,
+        3
+    );
+    assert_eq!(
+        catalog::find_product(&fixture.db, second.id)
+            .unwrap()
+            .stock_qty,
+        2
+    );
 
     let reused = crate::services::stock_authorization::consume(
         &cashier_actor,
         &fixture.db,
         &fixture.hasher,
         &code,
-        1,
         "reuse",
+        &[(product.id, 1)],
     )
     .unwrap_err();
     assert_eq!(reused.key, "error.stock_key_used");
@@ -312,7 +313,11 @@ fn product_deletion_preserves_sale_and_stock_history_and_blocks_returns() {
     );
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        items: vec![ReturnSelection {
+            sale_item_id: eligibility.lines[0].sale_item_id,
+            quantity: 1,
+            disposition: ReturnDisposition::Sellable,
+        }],
         reason: "return".to_string(),
         note: None,
         receiptless: false,
@@ -352,6 +357,141 @@ fn product_deletion_preserves_sale_and_stock_history_and_blocks_returns() {
         .key,
         "error.sku_taken"
     );
+}
+
+#[test]
+fn damaged_return_is_refunded_without_restocking() {
+    let fixture = setup();
+    let product = create_product(&fixture.db, &fixture.actor, 1_000, 5);
+    let sale = checkout_cash(&fixture, &product, 2, 2_000);
+    let eligibility =
+        returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false).unwrap();
+    let request = ReturnRequest {
+        sale_id: sale.sale.id,
+        items: vec![ReturnSelection {
+            sale_item_id: eligibility.lines[0].sale_item_id,
+            quantity: 1,
+            disposition: ReturnDisposition::Damaged,
+        }],
+        reason: "damaged".to_string(),
+        note: None,
+        receiptless: false,
+        monetary_refund_method: None,
+    };
+    let detail = returns::create_return(&fixture.actor, &fixture.db, &request).unwrap();
+    assert_eq!(detail.items[0].disposition, ReturnDisposition::Damaged);
+    assert_eq!(
+        catalog::find_product(&fixture.db, product.id)
+            .unwrap()
+            .stock_qty,
+        3
+    );
+    let movements =
+        inventory::history_for_product(&fixture.actor, &fixture.db, product.id, 20).unwrap();
+    assert_eq!(
+        movements
+            .iter()
+            .filter(|movement| movement.movement_type == crate::data::stock::MovementType::Return)
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn customer_merge_moves_debts_without_touching_the_ledger() {
+    let fixture = setup();
+    let product = create_product(&fixture.db, &fixture.actor, 1_000, 10);
+    let first = crate::services::debts::create_customer(&fixture.actor, &fixture.db, "First", None)
+        .unwrap();
+    let second =
+        crate::services::debts::create_customer(&fixture.actor, &fixture.db, "Second", None)
+            .unwrap();
+    let sale = checkout::checkout(
+        &fixture.actor,
+        &fixture.db,
+        &CheckoutRequest {
+            cart: cart_for(&product, 2),
+            payment_method: PaymentMethod::Credit,
+            cash_received_minor: None,
+            credit: Some(crate::domain::sale::CreditSaleRequest {
+                customer_id: Some(first.id),
+                system_user_id: None,
+                new_customer_name: None,
+                deposit_amount_minor: 0,
+                deposit_method: None,
+                cash_received_minor: None,
+                due_at: None,
+                note: None,
+                client_operation_id: "merge-credit".to_string(),
+            }),
+        },
+    )
+    .unwrap();
+    let debt_id = sale.debt.as_ref().unwrap().id;
+    let before = crate::services::debts::detail(&fixture.actor, &fixture.db, debt_id)
+        .unwrap()
+        .entries;
+    let moved =
+        crate::services::debts::merge_customers(&fixture.actor, &fixture.db, first.id, second.id)
+            .unwrap();
+    assert_eq!(moved, 1);
+    let after = crate::services::debts::detail(&fixture.actor, &fixture.db, debt_id).unwrap();
+    // Merging is an identity alias: the debt keeps its immutable origin.
+    assert_eq!(after.debt.customer_id, first.id);
+    assert_eq!(after.entries, before);
+    let (target, statement_debts, _) =
+        crate::services::debts::customer_statement(&fixture.actor, &fixture.db, second.id).unwrap();
+    assert_eq!(target.id, second.id);
+    assert!(statement_debts.iter().any(|debt| debt.id == debt_id));
+}
+
+#[test]
+fn category_deletion_removes_products_but_preserves_sales_and_ledger() {
+    let fixture = setup();
+    let category = catalog::create_category(&fixture.actor, &fixture.db, "Disposable").unwrap();
+    let make = |name: &str| NewProduct {
+        sku: None,
+        barcode: None,
+        name: name.to_string(),
+        description: String::new(),
+        category_id: Some(category.id),
+        price_minor: 1_000,
+        discount_price_minor: None,
+        cost_minor: 500,
+        initial_stock: 5,
+        reorder_level: 1,
+        is_active: true,
+    };
+    let first = catalog::create_product(&fixture.actor, &fixture.db, make("First")).unwrap();
+    let second = catalog::create_product(&fixture.actor, &fixture.db, make("Second")).unwrap();
+    let sale = checkout_cash(&fixture, &first, 2, 2_000);
+
+    let deleted = catalog::delete_category(
+        &fixture.actor,
+        &fixture.db,
+        &fixture.hasher,
+        FIRST_USER_PASSWORD,
+        category.id,
+        "test cleanup",
+    )
+    .expect("delete category");
+    assert_eq!(deleted, 2);
+    assert!(catalog::list_categories(&fixture.db, true)
+        .unwrap()
+        .iter()
+        .all(|item| item.id != category.id));
+    assert!(catalog::find_product(&fixture.db, first.id).is_err());
+    assert!(catalog::find_product(&fixture.db, second.id).is_err());
+
+    let detail = returns::find_sale(&fixture.actor, &fixture.db, sale.sale.id).unwrap();
+    assert_eq!(detail.items.len(), 1);
+    assert!(detail.items[0].product_id.is_none());
+    assert_eq!(detail.items[0].original_product_id, first.id);
+    let movements =
+        inventory::history_for_product(&fixture.actor, &fixture.db, first.id, 50).unwrap();
+    assert!(movements
+        .iter()
+        .any(|movement| movement.movement_type == crate::data::stock::MovementType::Deletion));
 }
 
 #[test]
@@ -420,7 +560,11 @@ fn credit_sale_deposit_installments_and_returns_reconcile() {
         returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false).unwrap();
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        items: vec![ReturnSelection {
+            sale_item_id: eligibility.lines[0].sale_item_id,
+            quantity: 1,
+            disposition: ReturnDisposition::Sellable,
+        }],
         reason: "partial return".to_string(),
         note: None,
         receiptless: false,
@@ -449,7 +593,11 @@ fn credit_sale_deposit_installments_and_returns_reconcile() {
         returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false).unwrap();
     let refund_request = ReturnRequest {
         sale_id: sale.sale.id,
-        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        items: vec![ReturnSelection {
+            sale_item_id: eligibility.lines[0].sale_item_id,
+            quantity: 1,
+            disposition: ReturnDisposition::Sellable,
+        }],
         reason: "paid return".to_string(),
         note: None,
         receiptless: false,
@@ -492,7 +640,11 @@ fn sale_and_partial_return_keep_ledger_consistent() {
 
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        items: vec![ReturnSelection {
+            sale_item_id: eligibility.lines[0].sale_item_id,
+            quantity: 1,
+            disposition: ReturnDisposition::Sellable,
+        }],
         reason: "damaged".to_string(),
         note: None,
         receiptless: false,
@@ -522,7 +674,11 @@ fn sale_and_partial_return_keep_ledger_consistent() {
     assert_eq!(refreshed.items[0].refunded_quantity, 1);
 
     let second = ReturnRequest {
-        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        items: vec![ReturnSelection {
+            sale_item_id: eligibility.lines[0].sale_item_id,
+            quantity: 1,
+            disposition: ReturnDisposition::Sellable,
+        }],
         ..request
     };
     let full = returns::create_return(&fixture.actor, &fixture.db, &second).expect("full return");
@@ -650,7 +806,11 @@ fn cashier_cannot_make_late_or_undated_returns_but_admin_can() {
 
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        items: vec![ReturnSelection {
+            sale_item_id: eligibility.lines[0].sale_item_id,
+            quantity: 1,
+            disposition: ReturnDisposition::Sellable,
+        }],
         reason: "late receiptless return".to_string(),
         note: None,
         receiptless: true,
@@ -768,7 +928,11 @@ fn profit_is_zero_after_full_refund_of_taxed_sale() {
         returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false).unwrap();
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        items: vec![ReturnSelection {
+            sale_item_id: eligibility.lines[0].sale_item_id,
+            quantity: 1,
+            disposition: ReturnDisposition::Sellable,
+        }],
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
@@ -802,7 +966,11 @@ fn profit_is_zero_after_full_refund_of_taxed_sale() {
         returns::eligibility(&inclusive.actor, &inclusive.db, sale.sale.id, false).unwrap();
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        items: vec![ReturnSelection {
+            sale_item_id: eligibility.lines[0].sale_item_id,
+            quantity: 1,
+            disposition: ReturnDisposition::Sellable,
+        }],
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
@@ -1070,7 +1238,11 @@ fn append_only_triggers_protect_returns_auth_events_and_sales_tax() {
         returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false).unwrap();
     let request = ReturnRequest {
         sale_id: sale.sale.id,
-        items: vec![(eligibility.lines[0].sale_item_id, 1)],
+        items: vec![ReturnSelection {
+            sale_item_id: eligibility.lines[0].sale_item_id,
+            quantity: 1,
+            disposition: ReturnDisposition::Sellable,
+        }],
         reason: "refund".to_string(),
         note: None,
         receiptless: false,
@@ -1417,7 +1589,9 @@ fn virtual_dom_renders_auth_split_and_lock_overlay_without_untranslated_keys_or_
     fn harness() -> Element {
         use_context_provider(|| crate::app::AppState::new_for_test(Settings::default(), true));
         rsx! {
-            crate::views::shell::AuthSplit { title_key: "login_title", div { "login form" } }
+            crate::views::shell::AuthSplit { title_key: "login_title",
+                div { "login form" }
+            }
             crate::views::shell::LockOverlay {}
         }
     }

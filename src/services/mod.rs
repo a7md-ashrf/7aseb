@@ -274,6 +274,14 @@ pub struct Diagnostics {
     pub has_users: bool,
 }
 
+fn ensure_pepper_verifier(db: &Db, hasher: &PasswordHasher) -> AppResult<()> {
+    if hasher.pepper_enabled() && db.meta_get("pepper_verifier")?.is_none() {
+        let verifier = hasher.hash(crate::services::password::PEPPER_VERIFIER_TEXT)?;
+        db.meta_set("pepper_verifier", &verifier)?;
+    }
+    Ok(())
+}
+
 fn build_hasher(db: &Db) -> AppResult<PasswordHasher> {
     let env_pepper = std::env::var("HASEB_PASSWORD_PEPPER")
         .ok()
@@ -303,7 +311,9 @@ fn build_hasher(db: &Db) -> AppResult<PasswordHasher> {
                 };
                 let enabled = if pepper.is_some() { "1" } else { "0" };
                 db.meta_set("password_pepper_enabled", enabled)?;
-                Ok(PasswordHasher::new(pepper))
+                let hasher = PasswordHasher::new(pepper);
+                ensure_pepper_verifier(db, &hasher)?;
+                Ok(hasher)
             }
         }
         Some("1") => {
@@ -315,7 +325,9 @@ fn build_hasher(db: &Db) -> AppResult<PasswordHasher> {
             };
             let pepper = decode_pepper(value)?
                 .ok_or_else(|| err_detail("error.pepper_missing", "pepper could not be decoded"))?;
-            Ok(PasswordHasher::new(Some(pepper)))
+            let hasher = PasswordHasher::new(Some(pepper));
+            ensure_pepper_verifier(db, &hasher)?;
+            Ok(hasher)
         }
         Some(_) => {
             if env_pepper.is_some() {

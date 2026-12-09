@@ -1,6 +1,6 @@
 use crate::data::db::Db;
 use crate::data::stock::MovementType;
-use crate::data::{audit, categories, products, stock, stock_keys};
+use crate::data::{audit, categories, products, stock};
 use crate::domain::errors::{AppError, AppResult};
 use crate::domain::product::{Category, NewProduct, Product, ProductEdit};
 use crate::domain::text::{normalize_search, product_search_text};
@@ -453,6 +453,79 @@ pub fn rebuild_search_index(actor: &Actor, db: &Db) -> AppResult<i64> {
     })
 }
 
+fn delete_product_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    actor: &Actor,
+    product: &Product,
+    reason: &str,
+    now: i64,
+) -> AppResult<()> {
+    let product_id = product.id;
+    if stock::ledger_mismatches(tx)?
+        .iter()
+        .any(|item| item.product_id == product_id)
+    {
+        return Err(AppError::new("error.product_ledger_mismatch"));
+    }
+    let outstanding_returnable: i64 = tx
+        .query_row(
+            "SELECT COALESCE(CAST(SUM(quantity - refunded_quantity) AS INTEGER), 0)
+             FROM sale_items WHERE original_product_id = ?1
+               AND refunded_quantity < quantity",
+            [product_id],
+            |row| row.get(0),
+        )
+        .map_err(AppError::from)?;
+    let deletion_movement_id = if product.stock_qty > 0 {
+        stock::write_movement(
+            tx,
+            product_id,
+            -product.stock_qty,
+            MovementType::Deletion,
+            None,
+            None,
+            actor.user_id,
+            Some(reason),
+            now,
+        )?;
+        let id: i64 = tx
+            .query_row("SELECT last_insert_rowid()", [], |row| row.get(0))
+            .map_err(AppError::from)?;
+        Some(id)
+    } else {
+        None
+    };
+    products::insert_tombstone(
+        tx,
+        product,
+        actor.user_id,
+        now,
+        reason,
+        deletion_movement_id,
+    )?;
+    products::delete_image(tx, product_id)?;
+    products::delete_product_row(tx, product_id)?;
+    audit::log(
+        tx,
+        Some(actor.user_id),
+        "product_deleted",
+        "product",
+        Some(&product_id.to_string()),
+        Some(serde_json::json!({
+            "sku": product.sku,
+            "barcode": product.barcode,
+            "name": product.name,
+            "stock_at_deletion": product.stock_qty,
+            "outstanding_returnable": outstanding_returnable,
+            "deletion_movement_id": deletion_movement_id,
+            "reason": reason
+        })),
+        actor.shift_id,
+        now,
+    )?;
+    Ok(())
+}
+
 pub fn delete_product(
     actor: &Actor,
     db: &Db,
@@ -471,70 +544,57 @@ pub fn delete_product(
         crate::services::users::require_admin(tx, actor)?;
         let product = products::find(tx, product_id)?
             .ok_or_else(|| AppError::new("error.product_missing"))?;
-        if stock::ledger_mismatches(tx)?
-            .iter()
-            .any(|item| item.product_id == product_id)
-        {
-            return Err(AppError::new("error.product_ledger_mismatch"));
-        }
-        let outstanding_returnable: i64 = tx
-            .query_row(
-                "SELECT COALESCE(CAST(SUM(quantity - refunded_quantity) AS INTEGER), 0)
-                 FROM sale_items WHERE original_product_id = ?1
-                   AND refunded_quantity < quantity",
-                [product_id],
-                |row| row.get(0),
-            )
-            .map_err(AppError::from)?;
-        let revoked_keys = stock_keys::revoke_for_product(tx, product_id, actor.user_id, now)?;
-        let deletion_movement_id = if product.stock_qty > 0 {
-            stock::write_movement(
-                tx,
-                product_id,
-                -product.stock_qty,
-                MovementType::Deletion,
-                None,
-                None,
-                actor.user_id,
-                Some(reason),
-                now,
-            )?;
-            let id: i64 = tx
-                .query_row("SELECT last_insert_rowid()", [], |row| row.get(0))
-                .map_err(AppError::from)?;
-            Some(id)
-        } else {
-            None
-        };
-        products::insert_tombstone(
+        delete_product_in_tx(tx, actor, &product, reason, now)
+    })
+}
+
+pub fn delete_category(
+    actor: &Actor,
+    db: &Db,
+    hasher: &PasswordHasher,
+    current_password: &str,
+    category_id: i64,
+    reason: &str,
+) -> AppResult<usize> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(AppError::new("error.reason_required"));
+    }
+    crate::services::auth::require_current_password(db, hasher, actor.user_id, current_password)?;
+    let now = now_ms();
+    db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
+        let category = categories::find(tx, category_id)?
+            .ok_or_else(|| AppError::new("error.category_missing"))?;
+        let products_in_category = products::list(
             tx,
-            &product,
-            actor.user_id,
-            now,
-            reason,
-            deletion_movement_id,
+            &products::ProductFilter {
+                query: String::new(),
+                category_id: Some(category_id),
+                only_active: false,
+                low_stock: false,
+                limit: 0,
+                offset: 0,
+            },
         )?;
-        products::delete_image(tx, product_id)?;
-        products::delete_product_row(tx, product_id)?;
+        for product in &products_in_category {
+            delete_product_in_tx(tx, actor, product, reason, now)?;
+        }
+        categories::delete(tx, category_id)?;
         audit::log(
             tx,
             Some(actor.user_id),
-            "product_deleted",
-            "product",
-            Some(&product_id.to_string()),
+            "category_deleted",
+            "category",
+            Some(&category_id.to_string()),
             Some(serde_json::json!({
-                "sku": product.sku,
-                "barcode": product.barcode,
-                "name": product.name,
-                "stock_at_deletion": product.stock_qty,
-                "outstanding_returnable": outstanding_returnable,
-                "revoked_keys": revoked_keys,
-                "deletion_movement_id": deletion_movement_id,
+                "name": category.name,
+                "deleted_products": products_in_category.len(),
                 "reason": reason
             })),
             actor.shift_id,
             now,
         )?;
-        Ok(())
+        Ok(products_in_category.len())
     })
 }

@@ -72,7 +72,9 @@ pub fn StatCard(
             div { class: "stat-card-top",
                 span { class: "stat-label", "{label}" }
                 if let Some(icon) = icon {
-                    span { class: "stat-icon", Icon { name: icon, size: 16 } }
+                    span { class: "stat-icon",
+                        Icon { name: icon, size: 16 }
+                    }
                 }
             }
             div { class: "stat-value", dir: "ltr", "{value}" }
@@ -112,7 +114,9 @@ pub fn EmptyState(
     let icon_name = icon.unwrap_or_else(|| "inbox".to_string());
     rsx! {
         div { class: "empty-state",
-            div { class: "empty-icon", Icon { name: icon_name, size: 24 } }
+            div { class: "empty-icon",
+                Icon { name: icon_name, size: 24 }
+            }
             h3 { "{title}" }
             if let Some(hint) = hint {
                 p { class: "muted", "{hint}" }

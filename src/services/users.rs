@@ -32,7 +32,10 @@ pub fn require_active_user(db: &Db, actor: &Actor) -> AppResult<()> {
 pub fn require_role(conn: &Connection, actor: &Actor, role: Role) -> AppResult<User> {
     let user = users::verify_actor(conn, actor)?;
     if user.role != role {
-        return Err(AppError::new("error.admin_required"));
+        return Err(AppError::new(match role {
+            Role::Admin => "error.admin_required",
+            Role::Cashier => "error.cashier_required",
+        }));
     }
     Ok(user)
 }

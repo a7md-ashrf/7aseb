@@ -8,7 +8,10 @@ use crate::components::ui::{
     Badge, EmptyState, FieldError, Icon, Modal, MoneyText, PageHeader, SectionCard, Spinner,
 };
 use crate::data::returns::ReturnFilter;
-use crate::domain::returns::{calculate_refund, ReturnDetail, ReturnEligibility, ReturnRequest};
+use crate::domain::returns::{
+    calculate_refund, ReturnDetail, ReturnDisposition, ReturnEligibility, ReturnRequest,
+    ReturnSelection,
+};
 use crate::domain::sale::{PaymentMethod, Sale, SaleDetail, SaleStatus};
 use crate::i18n::sale_status_key as status_key;
 use crate::platform::clock::format_datetime;
@@ -87,6 +90,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
     let mut sale = use_signal(|| Option::<SaleDetail>::None);
     let mut eligibility = use_signal(|| Option::<ReturnEligibility>::None);
     let mut quantities = use_signal(HashMap::<i64, i64>::new);
+    let mut dispositions = use_signal(HashMap::<i64, ReturnDisposition>::new);
     let mut reason = use_signal(String::new);
     let mut note = use_signal(String::new);
     let mut error = use_signal(|| Option::<String>::None);
@@ -134,6 +138,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
         sale.set(None);
         eligibility.set(None);
         quantities.set(HashMap::new());
+        dispositions.set(HashMap::new());
         reason.set(String::new());
         note.set(String::new());
         receipt_no.set(String::new());
@@ -192,7 +197,10 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                 }
                 search_results.set(list);
             }
-            Err(failure) => error.set(Some(tr(&failure.key).to_string())),
+            Err(failure) => {
+                search_results.set(Vec::new());
+                error.set(Some(tr(&failure.key).to_string()));
+            }
         }
         searching.set(false);
     };
@@ -217,7 +225,12 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                 show_search.set(false);
                 error.set(None);
             }
-            Err(failure) => error.set(Some(tr(&failure.key).to_string())),
+            Err(failure) => {
+                sale.set(None);
+                eligibility.set(None);
+                quantities.set(HashMap::new());
+                error.set(Some(tr(&failure.key).to_string()));
+            }
         }
     };
 
@@ -248,7 +261,15 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                     .copied()
                     .unwrap_or(0);
                 if qty > 0 {
-                    Some((line.sale_item_id, qty.min(line.remaining_quantity)))
+                    Some(ReturnSelection {
+                        sale_item_id: line.sale_item_id,
+                        quantity: qty.min(line.remaining_quantity),
+                        disposition: dispositions
+                            .read()
+                            .get(&line.sale_item_id)
+                            .copied()
+                            .unwrap_or(ReturnDisposition::Sellable),
+                    })
                 } else {
                     None
                 }
@@ -448,12 +469,29 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                     }
                 },
                 div { class: "sale-facts",
-                    div { span { "{tr(\"date_time\")}" } strong { dir: "ltr", "{format_datetime(detail.sale.created_at)}" } }
-                    div { span { "{tr(\"user\")}" } strong { "{detail.sale.cashier_name}" } }
-                    div { span { "{tr(\"payment_method\")}" } strong { "{payment_label(lang, detail.sale.payment_method)}" } }
-                    div { span { "{tr(\"total\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(detail.sale.total_minor)}" } }
+                    div {
+                        span { "{tr(\"date_time\")}" }
+                        strong { dir: "ltr", "{format_datetime(detail.sale.created_at)}" }
+                    }
+                    div {
+                        span { "{tr(\"user\")}" }
+                        strong { "{detail.sale.cashier_name}" }
+                    }
+                    div {
+                        span { "{tr(\"payment_method\")}" }
+                        strong { "{payment_label(lang, detail.sale.payment_method)}" }
+                    }
+                    div {
+                        span { "{tr(\"total\")}" }
+                        strong { dir: "ltr",
+                            "{crate::domain::money::format_minor(detail.sale.total_minor)}"
+                        }
+                    }
                     if let Some(deadline) = detail.sale.return_deadline_at {
-                        div { span { "{tr(\"return_window\")}" } strong { dir: "ltr", "{format_datetime(deadline)}" } }
+                        div {
+                            span { "{tr(\"return_window\")}" }
+                            strong { dir: "ltr", "{format_datetime(deadline)}" }
+                        }
                     }
                 }
             }
@@ -504,45 +542,70 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                                                 td { dir: "ltr", "{crate::domain::money::format_minor(refund)}" }
                                                 td {
                                                     if !line.product_available {
-                                                        Badge { label: tr("deleted_product"), tone: Some("danger".to_string()) }
+                                                        Badge {
+                                                            label: tr("deleted_product"),
+                                                            tone: Some("danger".to_string()),
+                                                        }
                                                     } else {
-                                                    div { class: "qty-stepper",
-                                                        button {
-                                                            class: "qty-btn",
-                                                            r#type: "button",
-                                                            onclick: move |_| {
-                                                                quantities.with_mut(|map| {
-                                                                    let current = map.get(&line_id).copied().unwrap_or(0);
-                                                                    set_quantity(map, line_id, current - 1);
-                                                                });
-                                                            },
-                                                            Icon { name: "minus", size: 14 }
+                                                        div { class: "qty-stepper",
+                                                            button {
+                                                                class: "qty-btn",
+                                                                r#type: "button",
+                                                                onclick: move |_| {
+                                                                    quantities
+                                                                        .with_mut(|map| {
+                                                                            let current = map.get(&line_id).copied().unwrap_or(0);
+                                                                            set_quantity(map, line_id, current - 1);
+                                                                        });
+                                                                },
+                                                                Icon { name: "minus", size: 14 }
+                                                            }
+                                                            input {
+                                                                r#type: "number",
+                                                                min: "0",
+                                                                max: "{remaining}",
+                                                                class: "qty-input",
+                                                                dir: "ltr",
+                                                                value: "{qty}",
+                                                                oninput: move |event| {
+                                                                    let value = event.value().parse::<i64>().unwrap_or(0);
+                                                                    let value = value.clamp(0, remaining);
+                                                                    quantities.with_mut(|map| set_quantity(map, line_id, value));
+                                                                },
+                                                            }
+                                                            button {
+                                                                class: "qty-btn",
+                                                                r#type: "button",
+                                                                onclick: move |_| {
+                                                                    quantities
+                                                                        .with_mut(|map| {
+                                                                            let current = map.get(&line_id).copied().unwrap_or(0);
+                                                                            set_quantity(map, line_id, current.saturating_add(1).min(remaining));
+                                                                        });
+                                                                },
+                                                                Icon { name: "plus", size: 14 }
+                                                            }
                                                         }
-                                                        input {
-                                                            r#type: "number",
-                                                            min: "0",
-                                                            max: "{remaining}",
-                                                            class: "qty-input",
-                                                            dir: "ltr",
-                                                            value: "{qty}",
-                                                            oninput: move |event| {
-                                                                let value = event.value().parse::<i64>().unwrap_or(0);
-                                                                let value = value.clamp(0, remaining);
-                                                                quantities.with_mut(|map| set_quantity(map, line_id, value));
+                                                        select {
+                                                            class: "input",
+                                                            value: dispositions
+                                                                .read()
+                                                                .get(&line_id)
+                                                                .copied()
+                                                                .unwrap_or(ReturnDisposition::Sellable)
+                                                                .as_str(),
+                                                            onchange: move |event| {
+                                                                if let Some(value) = ReturnDisposition::parse(&event.value()) {
+                                                                    dispositions
+                                                                        .with_mut(|map| {
+                                                                            map.insert(line_id, value);
+                                                                        });
+                                                                }
                                                             },
+                                                            option { value: "sellable", "{tr(\"return_sellable\")}" }
+                                                            option { value: "damaged", "{tr(\"return_damaged\")}" }
+                                                            option { value: "write_off", "{tr(\"return_write_off\")}" }
                                                         }
-                                                        button {
-                                                            class: "qty-btn",
-                                                            r#type: "button",
-                                                            onclick: move |_| {
-                                                                quantities.with_mut(|map| {
-                                                                    let current = map.get(&line_id).copied().unwrap_or(0);
-                                                                    set_quantity(map, line_id, current.saturating_add(1).min(remaining));
-                                                                });
-                                                            },
-                                                            Icon { name: "plus", size: 14 }
-                                                        }
-                                                    }
                                                     }
                                                 }
                                             }
@@ -575,19 +638,35 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
 
                 if is_credit_sale {
                     div { class: "callout warning",
-                        div { class: "summary-row", span { "{tr(\"current_outstanding\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(current_outstanding)}" } }
-                        div { class: "summary-row", span { "{tr(\"debt_reduction\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(selected_total.min(current_outstanding))}" } }
-                        div { class: "summary-row", span { "{tr(\"monetary_refund\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(selected_total.saturating_sub(current_outstanding))}" } }
-                    }
-                    if selected_total > current_outstanding {
-                        label { class: "field",
-                            span { "{tr(\"refund_method\")}" }
-                            select {
-                                value: refund_method.read().as_str(),
-                                onchange: move |event| refund_method.set(PaymentMethod::parse(&event.value()).unwrap_or(PaymentMethod::Cash)),
-                                option { value: "cash", "{tr(\"cash\")}" }
-                                option { value: "card", "{tr(\"card\")}" }
+                        div { class: "summary-row",
+                            span { "{tr(\"current_outstanding\")}" }
+                            strong { dir: "ltr",
+                                "{crate::domain::money::format_minor(current_outstanding)}"
                             }
+                        }
+                        div { class: "summary-row",
+                            span { "{tr(\"debt_reduction\")}" }
+                            strong { dir: "ltr",
+                                "{crate::domain::money::format_minor(selected_total.min(current_outstanding))}"
+                            }
+                        }
+                        div { class: "summary-row",
+                            span { "{tr(\"monetary_refund\")}" }
+                            strong { dir: "ltr",
+                                "{crate::domain::money::format_minor(selected_total.saturating_sub(current_outstanding))}"
+                            }
+                        }
+                    }
+                    label { class: "field",
+                        span { "{tr(\"refund_method\")}" }
+                        select {
+                            value: refund_method.read().as_str(),
+                            onchange: move |event| {
+                                refund_method
+                                    .set(PaymentMethod::parse(&event.value()).unwrap_or(PaymentMethod::Cash))
+                            },
+                            option { value: "cash", "{tr(\"cash\")}" }
+                            option { value: "card", "{tr(\"card\")}" }
                         }
                     }
                 }
@@ -608,7 +687,11 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                             r#type: "button",
                             disabled: *busy.read() || selected_total <= 0 || !can_process,
                             onclick: move |_| submit(),
-                            if *busy.read() { "{tr(\"loading\")}" } else { "{tr(\"process_return\")}" }
+                            if *busy.read() {
+                                "{tr(\"loading\")}"
+                            } else {
+                                "{tr(\"process_return\")}"
+                            }
                         }
                     }
                 }
@@ -745,7 +828,9 @@ fn ReturnsList(refresh: Signal<u32>) -> Element {
             }
             FieldError { message: error.read().clone() }
             match list() {
-                None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                None => rsx! {
+                    Spinner { label: Some(tr("loading").to_string()) }
+                },
                 Some(Err(failure)) => rsx! {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
@@ -793,7 +878,14 @@ fn ReturnsList(refresh: Signal<u32>) -> Element {
                                                         td {
                                                             Badge {
                                                                 label: payment_label(lang, item.payment_method),
-                                                                tone: Some(if item.payment_method == PaymentMethod::Cash { "success".to_string() } else { "info".to_string() }),
+                                                                tone: Some(
+                                                                    match item.payment_method {
+                                                                        PaymentMethod::Cash => "success",
+                                                                        PaymentMethod::Card => "info",
+                                                                        PaymentMethod::Credit => "warning",
+                                                                    }
+                                                                        .to_string(),
+                                                                ),
                                                             }
                                                         }
                                                         td {
@@ -839,10 +931,24 @@ fn ReturnsList(refresh: Signal<u32>) -> Element {
                     }
                 },
                 div { class: "receipt-detail-meta",
-                    div { span { "{tr(\"return_details\")}" } strong { dir: "ltr", "{detail.ret.return_no}" } }
-                    div { span { "{tr(\"original_receipt\")}" } strong { dir: "ltr", "{detail.ret.sale_receipt_no}" } }
-                    div { span { "{tr(\"user\")}" } strong { "{detail.ret.processed_by_name}" } }
-                    div { span { "{tr(\"refund_total\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(detail.ret.total_minor)} {symbol}" } }
+                    div {
+                        span { "{tr(\"return_details\")}" }
+                        strong { dir: "ltr", "{detail.ret.return_no}" }
+                    }
+                    div {
+                        span { "{tr(\"original_receipt\")}" }
+                        strong { dir: "ltr", "{detail.ret.sale_receipt_no}" }
+                    }
+                    div {
+                        span { "{tr(\"user\")}" }
+                        strong { "{detail.ret.processed_by_name}" }
+                    }
+                    div {
+                        span { "{tr(\"refund_total\")}" }
+                        strong { dir: "ltr",
+                            "{crate::domain::money::format_minor(detail.ret.total_minor)} {symbol}"
+                        }
+                    }
                 }
                 ReceiptView { data: ReceiptData::Refund(detail), print_area: true }
             }

@@ -4,7 +4,7 @@ use crate::app::AppState;
 use crate::components::ui::{Modal, MoneyText};
 use crate::domain::money::format_minor;
 use crate::domain::returns::ReturnDetail;
-use crate::domain::sale::{PaymentMethod, SaleDetail};
+use crate::domain::sale::SaleDetail;
 use crate::platform::clock::format_datetime;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -30,7 +30,12 @@ pub fn ReceiptView(data: ReceiptData, #[props(default)] print_area: bool) -> Ele
         ReceiptData::Refund(_) => settings.return_window_days,
     };
     rsx! {
-        div { class, dir: "{dir}", lang: lang.code(), style: "width: {settings.receipt_width_mm}mm;", "data-testid": "receipt-view",
+        div {
+            class,
+            dir: "{dir}",
+            lang: lang.code(),
+            style: "width: {settings.receipt_width_mm}mm;",
+            "data-testid": "receipt-view",
             div { class: "receipt-store",
                 if !settings.store_name.trim().is_empty() {
                     h2 { "{settings.store_name}" }
@@ -77,9 +82,18 @@ fn SaleReceipt(detail: SaleDetail, settings: crate::domain::settings::Settings) 
     let sale = &detail.sale;
     rsx! {
         div { class: "receipt-meta",
-            div { span { "{t(\"receipt_no\")}" } strong { dir: "ltr", "{sale.receipt_no}" } }
-            div { span { "{t(\"date_time\")}" } strong { dir: "ltr", "{format_datetime(sale.created_at)}" } }
-            div { span { "{t(\"user\")}" } strong { "{sale.cashier_name}" } }
+            div {
+                span { "{t(\"receipt_no\")}" }
+                strong { dir: "ltr", "{sale.receipt_no}" }
+            }
+            div {
+                span { "{t(\"date_time\")}" }
+                strong { dir: "ltr", "{format_datetime(sale.created_at)}" }
+            }
+            div {
+                span { "{t(\"user\")}" }
+                strong { "{sale.cashier_name}" }
+            }
         }
         table { class: "receipt-table",
             thead {
@@ -102,25 +116,74 @@ fn SaleReceipt(detail: SaleDetail, settings: crate::domain::settings::Settings) 
             }
         }
         div { class: "receipt-totals",
-            div { span { "{t(\"subtotal\")}" } MoneyText { minor: sale.gross_subtotal_minor(), symbol: settings.currency_symbol.clone() } }
+            div {
+                span { "{t(\"subtotal\")}" }
+                MoneyText {
+                    minor: sale.gross_subtotal_minor(),
+                    symbol: settings.currency_symbol.clone(),
+                }
+            }
             if sale.discount_total_minor > 0 {
-                div { span { "{t(\"discount\")}" } MoneyText { minor: -sale.discount_total_minor, symbol: settings.currency_symbol.clone() } }
+                div {
+                    span { "{t(\"discount\")}" }
+                    MoneyText {
+                        minor: -sale.discount_total_minor,
+                        symbol: settings.currency_symbol.clone(),
+                    }
+                }
             }
             if sale.tax_total_minor > 0 {
-                div { span { "{t(\"tax\")}" } MoneyText { minor: sale.tax_total_minor, symbol: settings.currency_symbol.clone() } }
+                div {
+                    span {
+                        "{t(\"tax\")}"
+                        if sale.tax_inclusive {
+                            " ({t(\"tax_included\")})"
+                        }
+                    }
+                    MoneyText {
+                        minor: sale.tax_total_minor,
+                        symbol: settings.currency_symbol.clone(),
+                    }
+                }
             }
-            div { class: "receipt-grand", span { "{t(\"total\")}" } MoneyText { minor: sale.total_minor, symbol: settings.currency_symbol.clone() } }
+            div { class: "receipt-grand",
+                span { "{t(\"total\")}" }
+                MoneyText {
+                    minor: sale.total_minor,
+                    symbol: settings.currency_symbol.clone(),
+                }
+            }
         }
         div { class: "receipt-payment",
             div {
                 span { "{t(\"payment_method\")}" }
-                strong { if sale.payment_method == PaymentMethod::Cash { "{t(\"cash\")}" } else { "{t(\"card\")}" } }
+                strong { "{t(sale.payment_method.label_key())}" }
             }
             if let Some(received) = sale.cash_received_minor {
-                div { span { "{t(\"cash_received\")}" } strong { dir: "ltr", "{format_minor(received)}" } }
+                div {
+                    span { "{t(\"cash_received\")}" }
+                    strong { dir: "ltr", "{format_minor(received)}" }
+                }
             }
             if let Some(change) = sale.change_minor {
-                div { span { "{t(\"change\")}" } strong { dir: "ltr", "{format_minor(change)}" } }
+                div {
+                    span { "{t(\"change\")}" }
+                    strong { dir: "ltr", "{format_minor(change)}" }
+                }
+            }
+            if let Some(debt) = &detail.debt {
+                div {
+                    span { "{t(\"customer\")}" }
+                    strong { "{debt.customer_name}" }
+                }
+                div {
+                    span { "{t(\"deposit\")}" }
+                    strong { dir: "ltr", "{format_minor(debt.initial_payment_minor)}" }
+                }
+                div {
+                    span { "{t(\"initial_outstanding\")}" }
+                    strong { dir: "ltr", "{format_minor(debt.initial_outstanding_minor)}" }
+                }
             }
         }
     }
@@ -135,10 +198,22 @@ fn RefundReceipt(detail: ReturnDetail, settings: crate::domain::settings::Settin
     rsx! {
         div { class: "receipt-kind", "{t(\"refund_receipt\")}" }
         div { class: "receipt-meta",
-            div { span { "{t(\"receipt_no\")}" } strong { dir: "ltr", "{ret.return_no}" } }
-            div { span { "{t(\"original_receipt\")}" } strong { dir: "ltr", "{ret.sale_receipt_no}" } }
-            div { span { "{t(\"date_time\")}" } strong { dir: "ltr", "{format_datetime(ret.created_at)}" } }
-            div { span { "{t(\"user\")}" } strong { "{ret.processed_by_name}" } }
+            div {
+                span { "{t(\"receipt_no\")}" }
+                strong { dir: "ltr", "{ret.return_no}" }
+            }
+            div {
+                span { "{t(\"original_receipt\")}" }
+                strong { dir: "ltr", "{ret.sale_receipt_no}" }
+            }
+            div {
+                span { "{t(\"date_time\")}" }
+                strong { dir: "ltr", "{format_datetime(ret.created_at)}" }
+            }
+            div {
+                span { "{t(\"user\")}" }
+                strong { "{ret.processed_by_name}" }
+            }
         }
         table { class: "receipt-table",
             thead {
@@ -146,6 +221,7 @@ fn RefundReceipt(detail: ReturnDetail, settings: crate::domain::settings::Settin
                     th { "{t(\"items\")}" }
                     th { "{t(\"quantity\")}" }
                     th { "{t(\"refund_amount\")}" }
+                    th { "{t(\"disposition\")}" }
                 }
             }
             tbody {
@@ -154,21 +230,56 @@ fn RefundReceipt(detail: ReturnDetail, settings: crate::domain::settings::Settin
                         td { "{item.product_name}" }
                         td { dir: "ltr", "{item.quantity}" }
                         td { dir: "ltr", "{format_minor(item.refund_amount_minor)}" }
+                        td {
+                            match item.disposition {
+                                crate::domain::returns::ReturnDisposition::Sellable => "{t(\"return_sellable\")}",
+                                crate::domain::returns::ReturnDisposition::Damaged => "{t(\"return_damaged\")}",
+                                crate::domain::returns::ReturnDisposition::WriteOff => {
+                                    "{t(\"return_write_off\")}"
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
         div { class: "receipt-totals",
-            div { class: "receipt-grand", span { "{t(\"refund_total\")}" } MoneyText { minor: ret.total_minor, symbol: settings.currency_symbol.clone() } }
+            div { class: "receipt-grand",
+                span { "{t(\"refund_total\")}" }
+                MoneyText {
+                    minor: ret.total_minor,
+                    symbol: settings.currency_symbol.clone(),
+                }
+            }
+            for settlement in detail.settlements.iter() {
+                div { key: "{settlement.id}",
+                    span {
+                        match settlement.kind {
+                            crate::domain::returns::ReturnSettlementKind::DebtReduction => {
+                                "{t(\"debt_reduction\")}"
+                            }
+                            crate::domain::returns::ReturnSettlementKind::Cash => "{t(\"cash\")}",
+                            crate::domain::returns::ReturnSettlementKind::Card => "{t(\"card\")}",
+                        }
+                    }
+                    strong { dir: "ltr", "{format_minor(settlement.amount_minor)}" }
+                }
+            }
         }
         div { class: "receipt-payment",
             div {
                 span { "{t(\"payment_method\")}" }
-                strong { if ret.payment_method == PaymentMethod::Cash { "{t(\"cash\")}" } else { "{t(\"card\")}" } }
+                strong { "{t(ret.payment_method.label_key())}" }
             }
-            div { span { "{t(\"return_reason\")}" } strong { "{ret.reason}" } }
+            div {
+                span { "{t(\"return_reason\")}" }
+                strong { "{ret.reason}" }
+            }
             if let Some(note) = &ret.note {
-                div { span { "{t(\"note\")}" } strong { "{note}" } }
+                div {
+                    span { "{t(\"note\")}" }
+                    strong { "{note}" }
+                }
             }
         }
     }

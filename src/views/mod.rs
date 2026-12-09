@@ -3,6 +3,7 @@ pub mod audit;
 pub mod auth;
 pub mod backups;
 pub mod categories;
+pub mod customers;
 pub mod dashboard;
 pub mod debts;
 pub mod diagnostics;

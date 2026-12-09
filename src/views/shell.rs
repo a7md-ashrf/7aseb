@@ -53,7 +53,9 @@ fn EmptyState(icon: &'static str, title_key: &'static str, hint_key: &'static st
     rsx! {
         div { class: "centered-page",
             div { class: "empty-state card",
-                div { class: "empty-icon", Icon { name: icon, size: 24 } }
+                div { class: "empty-icon",
+                    Icon { name: icon, size: 24 }
+                }
                 h2 { "{tr(title_key)}" }
                 p { class: "muted", "{tr(hint_key)}" }
                 button {
@@ -125,7 +127,9 @@ pub fn AuthSplit(title_key: &'static str, children: Element) -> Element {
 pub fn RestartGate(children: Element) -> Element {
     let state = use_context::<AppState>();
     if *state.restart_required.read() {
-        rsx! { RestartRequired {} }
+        rsx! {
+            RestartRequired {}
+        }
     } else {
         children
     }
@@ -203,7 +207,11 @@ pub fn AuthLayout() -> Element {
             "setup_title"
         };
     if target.is_some() {
-        return rsx! { AuthSplit { title_key, div { class: "auth-card" } } };
+        return rsx! {
+            AuthSplit { title_key,
+                div { class: "auth-card" }
+            }
+        };
     }
     rsx! {
         AuthSplit { title_key, Outlet::<Route> {} }
@@ -222,7 +230,6 @@ fn route_requires_admin(route: &Route) -> bool {
             | Route::Users {}
             | Route::SettingsPage {}
             | Route::BackupsPage {}
-            | Route::AuditPage {}
             | Route::DiagnosticsPage {}
     )
 }
@@ -230,6 +237,7 @@ fn route_requires_admin(route: &Route) -> bool {
 #[component]
 pub fn AppLayout() -> Element {
     let mut state = use_context::<AppState>();
+    let route = use_route::<Route>();
 
     // Auto-lock after inactivity.
     use_future(move || async move {
@@ -296,10 +304,11 @@ pub fn AppLayout() -> Element {
         },
         Stage::Ready => {
             let locked = *state.locked.read();
-            let route = use_route::<Route>();
             if *state.role_review_pending.read() {
                 if state.is_admin() {
-                    return rsx! { crate::views::role_review::RoleReviewPage {} };
+                    return rsx! {
+                        crate::views::role_review::RoleReviewPage {}
+                    };
                 }
                 return rsx! {
                     EmptyState {

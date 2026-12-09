@@ -134,12 +134,7 @@ pub fn AuditPage() -> Element {
                 title: tr("audit_log").to_string(),
                 subtitle: Some(tr("entity").to_string()),
                 actions: rsx! {
-                    button {
-                        class: "btn btn-secondary",
-                        r#type: "button",
-                        onclick: move |_| apply(),
-                        "{tr(\"refresh\")}"
-                    }
+                    button { class: "btn btn-secondary", r#type: "button", onclick: move |_| apply(), "{tr(\"refresh\")}" }
                 },
             }
 
@@ -208,10 +203,11 @@ pub fn AuditPage() -> Element {
 
             FieldError { message: error.read().clone() }
 
-            SectionCard {
-                title: tr("audit_log").to_string(),
+            SectionCard { title: tr("audit_log").to_string(),
                 match events() {
-                    None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                    None => rsx! {
+                        Spinner { label: Some(tr("loading").to_string()) }
+                    },
                     Some(Err(failure)) => rsx! {
                         EmptyState {
                             title: tr(&failure.key).to_string(),
@@ -248,7 +244,9 @@ pub fn AuditPage() -> Element {
                                                         tr { key: "{event.id}",
                                                             td { dir: "ltr", "{format_datetime(event.created_at)}" }
                                                             td { {event.actor_name.clone().unwrap_or_else(|| "—".to_string())} }
-                                                            td { span { class: "mono", "{event.action}" } }
+                                                            td {
+                                                                span { class: "mono", "{event.action}" }
+                                                            }
                                                             td {
                                                                 span { "{event.entity_type}" }
                                                                 if let Some(id) = &event.entity_id {
@@ -276,10 +274,11 @@ pub fn AuditPage() -> Element {
                 }
             }
 
-            SectionCard {
-                title: tr("auth_events").to_string(),
+            SectionCard { title: tr("auth_events").to_string(),
                 match auth_events() {
-                    None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                    None => rsx! {
+                        Spinner { label: Some(tr("loading").to_string()) }
+                    },
                     Some(Err(failure)) => rsx! {
                         EmptyState {
                             title: tr(&failure.key).to_string(),
@@ -311,7 +310,9 @@ pub fn AuditPage() -> Element {
                                                 tr { key: "{id}",
                                                     td { dir: "ltr", "{format_datetime(occurred_at)}" }
                                                     td { {username.clone().unwrap_or_else(|| "—".to_string())} }
-                                                    td { span { class: "mono", "{event_type}" } }
+                                                    td {
+                                                        span { class: "mono", "{event_type}" }
+                                                    }
                                                 }
                                             }
                                         }
@@ -330,10 +331,22 @@ pub fn AuditPage() -> Element {
                 wide: true,
                 on_close: move |_| selected.set(None),
                 div { class: "detail-list",
-                    div { class: "summary-row", span { "{tr(\"date_time\")}" } strong { dir: "ltr", "{format_datetime(event.created_at)}" } }
-                    div { class: "summary-row", span { "{tr(\"actor\")}" } strong { {event.actor_name.clone().unwrap_or_else(|| "—".to_string())} } }
-                    div { class: "summary-row", span { "{tr(\"action\")}" } strong { dir: "ltr", "{event.action}" } }
-                    div { class: "summary-row", span { "{tr(\"entity\")}" } strong { "{event.entity_type} #{event.entity_id.clone().unwrap_or_default()}" } }
+                    div { class: "summary-row",
+                        span { "{tr(\"date_time\")}" }
+                        strong { dir: "ltr", "{format_datetime(event.created_at)}" }
+                    }
+                    div { class: "summary-row",
+                        span { "{tr(\"actor\")}" }
+                        strong { {event.actor_name.clone().unwrap_or_else(|| "—".to_string())} }
+                    }
+                    div { class: "summary-row",
+                        span { "{tr(\"action\")}" }
+                        strong { dir: "ltr", "{event.action}" }
+                    }
+                    div { class: "summary-row",
+                        span { "{tr(\"entity\")}" }
+                        strong { "{event.entity_type} #{event.entity_id.clone().unwrap_or_default()}" }
+                    }
                 }
                 if let Some(details) = &event.details_json {
                     pre { class: "json-box",

@@ -53,12 +53,7 @@ pub fn DiagnosticsPage() -> Element {
                         onclick: move |_| rebuild(),
                         "{tr(\"rebuild_search_index\")}"
                     }
-                    button {
-                        class: "btn btn-primary",
-                        r#type: "button",
-                        onclick: move |_| tick += 1,
-                        "{tr(\"refresh\")}"
-                    }
+                    button { class: "btn btn-primary", r#type: "button", onclick: move |_| tick += 1, "{tr(\"refresh\")}" }
                 },
             }
 
@@ -68,7 +63,9 @@ pub fn DiagnosticsPage() -> Element {
             }
 
             match diagnostics() {
-                None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                None => rsx! {
+                    Spinner { label: Some(tr("loading").to_string()) }
+                },
                 Some(Err(failure)) => rsx! {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
@@ -106,31 +103,52 @@ fn DiagnosticCards(data: Diagnostics) -> Element {
             div { class: "card diag-card",
                 span { class: "muted small", "{tr(\"integrity\")}" }
                 if data.integrity == "ok" {
-                    Badge { label: tr("ok").to_string(), tone: Some("success".to_string()) }
+                    Badge {
+                        label: tr("ok").to_string(),
+                        tone: Some("success".to_string()),
+                    }
                 } else {
-                    Badge { label: data.integrity.clone(), tone: Some("danger".to_string()) }
+                    Badge {
+                        label: data.integrity.clone(),
+                        tone: Some("danger".to_string()),
+                    }
                 }
             }
             div { class: "card diag-card",
                 span { class: "muted small", "{tr(\"fts\")}" }
                 if data.fts_ok {
-                    Badge { label: tr("ok").to_string(), tone: Some("success".to_string()) }
+                    Badge {
+                        label: tr("ok").to_string(),
+                        tone: Some("success".to_string()),
+                    }
                 } else {
-                    Badge { label: tr("error").to_string(), tone: Some("danger".to_string()) }
+                    Badge {
+                        label: tr("error").to_string(),
+                        tone: Some("danger".to_string()),
+                    }
                 }
             }
             div { class: "card diag-card",
                 span { class: "muted small", "{tr(\"pepper\")}" }
                 if data.pepper_enabled {
-                    Badge { label: tr("yes_label").to_string(), tone: Some("success".to_string()) }
+                    Badge {
+                        label: tr("yes_label").to_string(),
+                        tone: Some("success".to_string()),
+                    }
                 } else {
-                    Badge { label: tr("no_label").to_string(), tone: Some("neutral".to_string()) }
+                    Badge {
+                        label: tr("no_label").to_string(),
+                        tone: Some("neutral".to_string()),
+                    }
                 }
             }
             div { class: "card diag-card",
                 span { class: "muted small", "{tr(\"ledger_ok\")}" }
                 if data.ledger_mismatches.is_empty() {
-                    Badge { label: tr("ok").to_string(), tone: Some("success".to_string()) }
+                    Badge {
+                        label: tr("ok").to_string(),
+                        tone: Some("success".to_string()),
+                    }
                 } else {
                     Badge {
                         label: format!("{} {}", data.ledger_mismatches.len(), tr("mismatch")),
@@ -141,7 +159,10 @@ fn DiagnosticCards(data: Diagnostics) -> Element {
             div { class: "card diag-card",
                 span { class: "muted small", "{tr(\"invariant_issues\")}" }
                 if data.invariant_violations.is_empty() {
-                    Badge { label: tr("ok").to_string(), tone: Some("success".to_string()) }
+                    Badge {
+                        label: tr("ok").to_string(),
+                        tone: Some("success".to_string()),
+                    }
                 } else {
                     Badge {
                         label: format!("{} {}", data.invariant_violations.len(), tr("mismatch")),
@@ -155,15 +176,23 @@ fn DiagnosticCards(data: Diagnostics) -> Element {
             title: tr("diagnostics").to_string(),
             subtitle: Some(if health_ok { tr("ledger_ok") } else { tr("warning") }),
             div { class: "detail-list",
-                div { class: "summary-row", span { "{tr(\"db_path\")}" } strong { class: "mono", dir: "ltr", "{data.db_path}" } }
-                div { class: "summary-row", span { "{tr(\"data_dir\")}" } strong { class: "mono", dir: "ltr", "{data.data_dir}" } }
-                div { class: "summary-row", span { "{tr(\"backup_dir\")}" } strong { class: "mono", dir: "ltr", "{data.backup_dir}" } }
+                div { class: "summary-row",
+                    span { "{tr(\"db_path\")}" }
+                    strong { class: "mono", dir: "ltr", "{data.db_path}" }
+                }
+                div { class: "summary-row",
+                    span { "{tr(\"data_dir\")}" }
+                    strong { class: "mono", dir: "ltr", "{data.data_dir}" }
+                }
+                div { class: "summary-row",
+                    span { "{tr(\"backup_dir\")}" }
+                    strong { class: "mono", dir: "ltr", "{data.backup_dir}" }
+                }
             }
         }
 
         if !data.invariant_violations.is_empty() {
-            SectionCard {
-                title: tr("invariant_issues").to_string(),
+            SectionCard { title: tr("invariant_issues").to_string(),
                 div { class: "callout danger",
                     for issue in data.invariant_violations.iter() {
                         div { dir: "ltr", "{issue}" }
@@ -180,8 +209,7 @@ fn DiagnosticCards(data: Diagnostics) -> Element {
         }
 
         if !data.ledger_mismatches.is_empty() {
-            SectionCard {
-                title: tr("ledger_mismatch").to_string(),
+            SectionCard { title: tr("ledger_mismatch").to_string(),
                 div { class: "table-wrap",
                     table { class: "data-table compact",
                         thead {

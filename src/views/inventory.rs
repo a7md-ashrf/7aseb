@@ -266,7 +266,9 @@ pub fn InventoryPage() -> Element {
             }
 
             match report() {
-                None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                None => rsx! {
+                    Spinner { label: Some(tr("loading").to_string()) }
+                },
                 Some(Err(failure)) => rsx! {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
@@ -277,12 +279,20 @@ pub fn InventoryPage() -> Element {
                     div { class: "stat-grid",
                         StatCard {
                             label: tr("inventory_value_cost").to_string(),
-                            value: format!("{} {}", crate::domain::money::format_minor(data.cost_value_minor), symbol_for_cards),
+                            value: format!(
+                                "{} {}",
+                                crate::domain::money::format_minor(data.cost_value_minor),
+                                symbol_for_cards,
+                            ),
                             icon: Some("coins".to_string()),
                         }
                         StatCard {
                             label: tr("inventory_value_retail").to_string(),
-                            value: format!("{} {}", crate::domain::money::format_minor(data.retail_value_minor), symbol_for_cards),
+                            value: format!(
+                                "{} {}",
+                                crate::domain::money::format_minor(data.retail_value_minor),
+                                symbol_for_cards,
+                            ),
                             tone: Some("tone-green".to_string()),
                             icon: Some("trending-up".to_string()),
                         }
@@ -335,6 +345,9 @@ pub fn InventoryPage() -> Element {
                         }
                     }
                 },
+                Some(Err(failure)) => rsx! {
+                    div { class: "callout danger", "{tr(&failure.key)}" }
+                },
                 _ => rsx! {},
             }
 
@@ -375,9 +388,11 @@ pub fn InventoryPage() -> Element {
                         onclick: move |_| applied_query.set(query_input.read().trim().to_string()),
                         "{tr(\"search\")}"
                     }
-                },
+                }
                 match products() {
-                    None => rsx! { Spinner {} },
+                    None => rsx! {
+                        Spinner {}
+                    },
                     Some(Err(failure)) => rsx! {
                         EmptyState {
                             title: tr(&failure.key).to_string(),
@@ -423,11 +438,16 @@ pub fn InventoryPage() -> Element {
                                                             td {
                                                                 strong { "{product.name}" }
                                                                 if !product.is_active {
-                                                                    Badge { label: tr("inactive").to_string(), tone: Some("neutral".to_string()) }
+                                                                    Badge {
+                                                                        label: tr("inactive").to_string(),
+                                                                        tone: Some("neutral".to_string()),
+                                                                    }
                                                                 }
                                                             }
                                                             td { dir: "ltr", "{product.sku}" }
-                                                            td { span { class: stock_class, dir: "ltr", "{product.stock_qty}" } }
+                                                            td {
+                                                                span { class: stock_class, dir: "ltr", "{product.stock_qty}" }
+                                                            }
                                                             td { dir: "ltr", "{product.reorder_level}" }
                                                             td { dir: "ltr", "{crate::domain::money::format_minor(product.cost_minor)}" }
                                                             td {
@@ -465,11 +485,17 @@ pub fn InventoryPage() -> Element {
                 title: tr("movement_history").to_string(),
                 subtitle: Some(tr("movement_type").to_string()),
                 match movements() {
-                    None => rsx! { Spinner {} },
-                    Some(Err(failure)) => rsx! { EmptyState { title: tr(&failure.key).to_string() } },
+                    None => rsx! {
+                        Spinner {}
+                    },
+                    Some(Err(failure)) => rsx! {
+                        EmptyState { title: tr(&failure.key).to_string() }
+                    },
                     Some(Ok(items)) => {
                         if items.is_empty() {
-                            rsx! { EmptyState { title: tr("no_data").to_string() } }
+                            rsx! {
+                                EmptyState { title: tr("no_data").to_string() }
+                            }
                         } else {
                             rsx! {
                                 div { class: "table-wrap",
@@ -543,9 +569,13 @@ pub fn InventoryPage() -> Element {
                 }
                 label { class: "field",
                     span {
-                        if *adjust_mode.read() == AdjustMode::Set { "{tr(\"counted_qty\")}" }
-                        else if *adjust_mode.read() == AdjustMode::Damage { "{tr(\"quantity\")}" }
-                        else { "{tr(\"delta\")}" }
+                        if *adjust_mode.read() == AdjustMode::Set {
+                            "{tr(\"counted_qty\")}"
+                        } else if *adjust_mode.read() == AdjustMode::Damage {
+                            "{tr(\"quantity\")}"
+                        } else {
+                            "{tr(\"delta\")}"
+                        }
                     }
                     input {
                         r#type: "number",
@@ -576,11 +606,17 @@ pub fn InventoryPage() -> Element {
                 wide: true,
                 on_close: move |_| movement_target.set(None),
                 match history() {
-                    None => rsx! { Spinner {} },
-                    Some(Err(failure)) => rsx! { EmptyState { title: tr(&failure.key).to_string() } },
+                    None => rsx! {
+                        Spinner {}
+                    },
+                    Some(Err(failure)) => rsx! {
+                        EmptyState { title: tr(&failure.key).to_string() }
+                    },
                     Some(Ok(items)) => {
                         if items.is_empty() {
-                            rsx! { EmptyState { title: tr("no_data").to_string() } }
+                            rsx! {
+                                EmptyState { title: tr("no_data").to_string() }
+                            }
                         } else {
                             rsx! {
                                 div { class: "table-wrap",
@@ -588,9 +624,11 @@ pub fn InventoryPage() -> Element {
                                         thead {
                                             tr {
                                                 th { "{tr(\"date_time\")}" }
+                                                th { "{tr(\"product\")}" }
                                                 th { "{tr(\"delta\")}" }
                                                 th { "{tr(\"balance_after\")}" }
                                                 th { "{tr(\"movement_type\")}" }
+                                                th { "{tr(\"user\")}" }
                                                 th { "{tr(\"reason\")}" }
                                             }
                                         }
@@ -636,7 +674,9 @@ fn MovementRow(movement: StockMovement, lang: crate::i18n::Language) -> Element 
                 }
             }
             td {
-                span { class: if movement.delta >= 0 { "delta-positive" } else { "delta-negative" }, dir: "ltr",
+                span {
+                    class: if movement.delta >= 0 { "delta-positive" } else { "delta-negative" },
+                    dir: "ltr",
                     "{movement.delta}"
                 }
             }

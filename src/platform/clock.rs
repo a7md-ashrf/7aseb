@@ -36,18 +36,35 @@ pub fn business_date(ms: i64) -> String {
     local_from_ms(ms).format("%Y%m%d").to_string()
 }
 
+/// First representable local instant of a calendar date.
+///
+/// Some time zones skip midnight on a DST transition (for example Cairo on
+/// 2026-04-24), so try the first few hours instead of assuming 00:00 exists.
+fn local_day_start(date: chrono::NaiveDate) -> Option<chrono::DateTime<Local>> {
+    for minutes in 0..=180 {
+        let Some(naive) = date.and_hms_opt(minutes / 60, minutes % 60, 0) else {
+            continue;
+        };
+        match Local.from_local_datetime(&naive) {
+            chrono::LocalResult::Single(dt) => return Some(dt),
+            chrono::LocalResult::Ambiguous(earliest, _) => return Some(earliest),
+            chrono::LocalResult::None => continue,
+        }
+    }
+    None
+}
+
 /// UTC range for a local calendar day containing `ms`.
+///
+/// The end is the first instant of the next calendar date, not a fixed
+/// 24-hour offset, so 23- and 25-hour DST days are handled correctly.
 pub fn day_range_utc(ms: i64) -> (i64, i64) {
     let local = local_from_ms(ms);
-    let start = local.date_naive().and_hms_opt(0, 0, 0).expect("midnight");
-    let start_local = Local
-        .from_local_datetime(&start)
-        .single()
-        .unwrap_or_else(|| Local.from_local_datetime(&start).earliest().expect("local"));
-    let end_local = start_local
-        .checked_add_signed(chrono::Duration::days(1))
-        .unwrap_or(start_local);
-    (start_local.timestamp_millis(), end_local.timestamp_millis())
+    let date = local.date_naive();
+    let start = local_day_start(date)
+        .unwrap_or_else(|| Local.from_utc_datetime(&date.and_hms_opt(0, 0, 0).unwrap_or_default()));
+    let end = date.succ_opt().and_then(local_day_start).unwrap_or(start);
+    (start.timestamp_millis(), end.timestamp_millis())
 }
 
 pub fn return_deadline(created_at: i64, days: i64) -> i64 {
@@ -100,18 +117,12 @@ pub fn parse_date_start(input: &str) -> AppResult<i64> {
     let date = chrono::NaiveDate::parse_from_str(input.trim(), "%Y-%m-%d")
         .or_else(|_| chrono::NaiveDate::parse_from_str(input.trim(), "%d/%m/%Y"))
         .map_err(|_| err_detail("error.invalid_date", input.to_string()))?;
-    let naive = date.and_hms_opt(0, 0, 0).expect("midnight");
-    // `.earliest()` keeps ambiguous local midnights (DST fall-back) usable,
-    // matching `day_range_utc` instead of rejecting them.
-    let local = Local
-        .from_local_datetime(&naive)
-        .earliest()
-        .ok_or_else(|| err_detail("error.invalid_date", input.to_string()))?;
-    Ok(local.timestamp_millis())
+    local_day_start(date)
+        .map(|local| local.timestamp_millis())
+        .ok_or_else(|| err_detail("error.invalid_date", input.to_string()))
 }
 
-/// Exclusive upper bound for a local calendar day. Uses calendar arithmetic so
-/// 23h/25h DST days are handled correctly, unlike a fixed 24h offset.
+/// Exclusive upper bound for a local calendar day.
 pub fn parse_date_end(input: &str) -> AppResult<i64> {
     let start = parse_date_start(input)?;
     Ok(day_range_utc(start).1)

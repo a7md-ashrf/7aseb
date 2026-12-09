@@ -99,10 +99,13 @@ pub fn list(conn: &Connection, filter: &ProductFilter) -> AppResult<Vec<Product>
         sql.push_str(" WHERE ");
         sql.push_str(&conditions.join(" AND "));
     }
-    sql.push_str(" ORDER BY p.is_active DESC, p.name LIMIT ?");
-    args.push(filter.limit.clamp(1, 1000).into());
-    sql.push_str(&format!(" OFFSET ?{}", args.len() + 1));
-    args.push(filter.offset.max(0).into());
+    sql.push_str(" ORDER BY p.is_active DESC, p.name");
+    if filter.limit > 0 {
+        sql.push_str(" LIMIT ?");
+        args.push(filter.limit.clamp(1, 1000).into());
+        sql.push_str(&format!(" OFFSET ?{}", args.len() + 1));
+        args.push(filter.offset.max(0).into());
+    }
 
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
     let rows = stmt
@@ -565,9 +568,17 @@ pub fn valuation(conn: &Connection) -> AppResult<(i64, i64, i64)> {
     for row in rows {
         let (stock_qty, cost_minor, retail_minor) = row.map_err(AppError::from)?;
         let stock = stock_qty as i128;
-        cost_value += stock * cost_minor as i128;
-        retail_value += stock * retail_minor as i128;
-        total_units += stock;
+        cost_value = stock
+            .checked_mul(cost_minor as i128)
+            .and_then(|value| cost_value.checked_add(value))
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
+        retail_value = stock
+            .checked_mul(retail_minor as i128)
+            .and_then(|value| retail_value.checked_add(value))
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
+        total_units = total_units
+            .checked_add(stock)
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
     }
     let narrow =
         |value: i128| i64::try_from(value).map_err(|_| AppError::new("error.numeric_overflow"));

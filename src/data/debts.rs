@@ -25,12 +25,13 @@ fn map_customer(row: &rusqlite::Row<'_>) -> rusqlite::Result<DebtCustomer> {
         name: row.get(2)?,
         normalized_name: row.get(3)?,
         note: row.get(4)?,
+        merged_into_id: row.get(5)?,
     })
 }
 
 pub fn find_customer(conn: &Connection, id: i64) -> AppResult<Option<DebtCustomer>> {
     conn.query_row(
-        "SELECT id, linked_user_id, name, normalized_name, note FROM debt_customers WHERE id = ?1",
+        "SELECT id, linked_user_id, name, normalized_name, note, merged_into_id FROM debt_customers WHERE id = ?1",
         [id],
         map_customer,
     )
@@ -40,7 +41,7 @@ pub fn find_customer(conn: &Connection, id: i64) -> AppResult<Option<DebtCustome
 
 pub fn find_customer_for_user(conn: &Connection, user_id: i64) -> AppResult<Option<DebtCustomer>> {
     conn.query_row(
-        "SELECT id, linked_user_id, name, normalized_name, note
+        "SELECT id, linked_user_id, name, normalized_name, note, merged_into_id
          FROM debt_customers WHERE linked_user_id = ?1",
         [user_id],
         map_customer,
@@ -53,7 +54,7 @@ pub fn list_customers(conn: &Connection, query: &str) -> AppResult<Vec<DebtCusto
     let normalized = normalize_search(query);
     let mut stmt = conn
         .prepare(
-            "SELECT id, linked_user_id, name, normalized_name, note
+            "SELECT id, linked_user_id, name, normalized_name, note, merged_into_id
              FROM debt_customers ORDER BY name LIMIT 500",
         )
         .map_err(AppError::from)?;
@@ -92,6 +93,151 @@ pub fn create_customer(
     )
     .map_err(AppError::from)?;
     Ok(conn.last_insert_rowid())
+}
+
+pub fn list_customers_with_balance(
+    conn: &Connection,
+    query: &str,
+) -> AppResult<Vec<(DebtCustomer, i64)>> {
+    let normalized = normalize_search(query);
+    let mut stmt = conn
+        .prepare(
+            "WITH RECURSIVE members(root, id) AS (
+                 SELECT id, id FROM debt_customers WHERE merged_into_id IS NULL
+                 UNION ALL
+                 SELECT m.root, c.id
+                 FROM debt_customers c JOIN members m ON c.merged_into_id = m.id
+             )
+             SELECT c.id, c.linked_user_id, c.name, c.normalized_name, c.note,
+                    c.merged_into_id, COALESCE(SUM(d.outstanding_minor), 0)
+             FROM debt_customers c
+             LEFT JOIN members m ON m.id = c.id
+             LEFT JOIN debts d ON d.customer_id = m.id
+             WHERE c.merged_into_id IS NULL
+             GROUP BY c.id ORDER BY c.name LIMIT 500",
+        )
+        .map_err(AppError::from)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                DebtCustomer {
+                    id: row.get(0)?,
+                    linked_user_id: row.get(1)?,
+                    name: row.get(2)?,
+                    normalized_name: row.get(3)?,
+                    note: row.get(4)?,
+                    merged_into_id: row.get(5)?,
+                },
+                row.get::<_, i64>(6)?,
+            ))
+        })
+        .map_err(AppError::from)?;
+    let mut result = Vec::new();
+    for row in rows {
+        let item = row.map_err(AppError::from)?;
+        if normalized.is_empty() || item.0.normalized_name.contains(&normalized) {
+            result.push(item);
+        }
+    }
+    Ok(result)
+}
+
+pub fn rename_customer(conn: &Connection, id: i64, name: &str) -> AppResult<()> {
+    let name = name.trim();
+    let count = name.chars().count();
+    if count == 0 || count > 80 {
+        return Err(AppError::new("error.customer_name"));
+    }
+    let normalized = normalize_search(name);
+    if normalized.is_empty() {
+        return Err(AppError::new("error.customer_name"));
+    }
+    let changed = conn
+        .execute(
+            "UPDATE debt_customers SET name = ?1, normalized_name = ?2
+             WHERE id = ?3 AND merged_into_id IS NULL",
+            params![name, normalized, id],
+        )
+        .map_err(AppError::from)?;
+    if changed != 1 {
+        return Err(AppError::new("error.customer_missing"));
+    }
+    Ok(())
+}
+
+pub fn merge_customers(conn: &Connection, source_id: i64, target_id: i64) -> AppResult<usize> {
+    if source_id == target_id {
+        return Err(AppError::new("error.customer_merge_invalid"));
+    }
+    let source =
+        find_customer(conn, source_id)?.ok_or_else(|| AppError::new("error.customer_missing"))?;
+    let target =
+        find_customer(conn, target_id)?.ok_or_else(|| AppError::new("error.customer_missing"))?;
+    if source.merged_into_id.is_some() || target.merged_into_id.is_some() {
+        return Err(AppError::new("error.customer_merge_invalid"));
+    }
+    let affected: i64 = conn
+        .query_row(
+            "WITH RECURSIVE members(id) AS (
+                 SELECT ?1
+                 UNION ALL
+                 SELECT c.id FROM debt_customers c JOIN members m ON c.merged_into_id = m.id
+             )
+             SELECT COUNT(*) FROM debts WHERE customer_id IN (SELECT id FROM members)",
+            [source_id],
+            |row| row.get(0),
+        )
+        .map_err(AppError::from)?;
+    // Identity alias only: debts and ledger entries keep their original origin.
+    conn.execute(
+        "UPDATE debt_customers SET merged_into_id = ?1 WHERE id = ?2",
+        params![target_id, source_id],
+    )
+    .map_err(AppError::from)?;
+    Ok(affected as usize)
+}
+
+pub fn customer_statement(
+    conn: &Connection,
+    customer_id: i64,
+) -> AppResult<(DebtCustomer, Vec<DebtSummary>, Vec<DebtLedgerEntry>)> {
+    let mut customer =
+        find_customer(conn, customer_id)?.ok_or_else(|| AppError::new("error.customer_missing"))?;
+    while let Some(target) = customer.merged_into_id {
+        customer =
+            find_customer(conn, target)?.ok_or_else(|| AppError::new("error.customer_missing"))?;
+    }
+    let mut stmt = conn
+        .prepare(
+            "WITH RECURSIVE members(id) AS (
+                 SELECT ?1
+                 UNION ALL
+                 SELECT c.id FROM debt_customers c JOIN members m ON c.merged_into_id = m.id
+             )
+             SELECT id FROM members",
+        )
+        .map_err(AppError::from)?;
+    let ids = stmt
+        .query_map([customer.id], |row| row.get::<_, i64>(0))
+        .map_err(AppError::from)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(AppError::from)?;
+    let mut debt_rows = Vec::new();
+    let mut ledger_entries = Vec::new();
+    for id in ids {
+        let filter = DebtFilter {
+            customer_id: Some(id),
+            limit: 0,
+            ..DebtFilter::default()
+        };
+        for debt in list(conn, &filter)? {
+            ledger_entries.extend(ledger_entries_for_debt(conn, debt.id)?);
+            debt_rows.push(debt);
+        }
+    }
+    debt_rows.sort_by_key(|debt| (std::cmp::Reverse(debt.created_at), debt.id));
+    ledger_entries.sort_by_key(|entry| (entry.created_at, entry.id));
+    Ok((customer, debt_rows, ledger_entries))
 }
 
 const DEBT_COLUMNS: &str = "id, sale_id, customer_id, customer_name_snapshot, principal_minor,
@@ -286,7 +432,7 @@ fn map_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<DebtLedgerEntry> {
     let payment_method = match method_text.as_deref() {
         Some(value) => match PaymentMethod::parse(value) {
             Some(method) => Some(method),
-            None => return invalid(4, "invalid debt payment method"),
+            None => return invalid(5, "invalid debt payment method"),
         },
         None => None,
     };
@@ -323,7 +469,7 @@ pub fn find_payment_by_operation(
         .map_err(AppError::from)
 }
 
-pub fn entries(conn: &Connection, debt_id: i64) -> AppResult<Vec<DebtLedgerEntry>> {
+pub fn ledger_entries_for_debt(conn: &Connection, debt_id: i64) -> AppResult<Vec<DebtLedgerEntry>> {
     let sql =
         format!("SELECT {ENTRY_COLUMNS} FROM debt_ledger_entries WHERE debt_id = ?1 ORDER BY id");
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
@@ -337,8 +483,11 @@ pub fn detail(conn: &Connection, debt_id: i64) -> AppResult<Option<DebtDetail>> 
     let Some(debt) = find(conn, debt_id)? else {
         return Ok(None);
     };
-    let entries = entries(conn, debt_id)?;
-    Ok(Some(DebtDetail { debt, entries }))
+    let ledger = ledger_entries_for_debt(conn, debt_id)?;
+    Ok(Some(DebtDetail {
+        debt,
+        entries: ledger,
+    }))
 }
 
 pub fn list(conn: &Connection, filter: &DebtFilter) -> AppResult<Vec<DebtSummary>> {
@@ -360,11 +509,11 @@ pub fn list(conn: &Connection, filter: &DebtFilter) -> AppResult<Vec<DebtSummary
         args.push(to.into());
         sql.push_str(&format!(" AND created_at < ?{}", args.len()));
     }
-    args.push(filter.limit.clamp(1, 2000).into());
-    sql.push_str(&format!(
-        " ORDER BY created_at DESC, id DESC LIMIT ?{}",
-        args.len()
-    ));
+    sql.push_str(" ORDER BY created_at DESC, id DESC");
+    if filter.limit > 0 {
+        args.push(filter.limit.clamp(1, 2000).into());
+        sql.push_str(&format!(" LIMIT ?{}", args.len()));
+    }
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
     let rows = stmt
         .query_map(rusqlite::params_from_iter(args.iter()), map_debt)

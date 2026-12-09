@@ -7,6 +7,7 @@ pub struct Category {
     pub normalized_name: String,
     pub is_active: bool,
     pub product_count: i64,
+    pub total_product_count: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

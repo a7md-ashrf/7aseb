@@ -159,26 +159,28 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
         let mut seen = HashSet::new();
         let mut selections = Vec::new();
         let mut total_minor = 0i64;
-        for (sale_item_id, quantity) in &request.items {
-            if *quantity <= 0 {
+        for selection in &request.items {
+            let sale_item_id = selection.sale_item_id;
+            let quantity = selection.quantity;
+            if quantity <= 0 {
                 return Err(AppError::new("error.quantity_positive"));
             }
-            if !seen.insert(*sale_item_id) {
+            if !seen.insert(sale_item_id) {
                 return Err(AppError::new("error.return_duplicate_line"));
             }
             let item = now_items
-                .get(sale_item_id)
+                .get(&sale_item_id)
                 .ok_or_else(|| AppError::new("error.return_invalid_line"))?;
             if item.product_id.is_none() {
                 return Err(AppError::new("error.product_deleted"));
             }
-            if *quantity > item.remaining_quantity() {
+            if quantity > item.remaining_quantity() {
                 return Err(AppError::new("error.return_quantity"));
             }
             let refund = calculate_refund(
                 item.remaining_amount_minor(),
                 item.remaining_quantity(),
-                *quantity,
+                quantity,
             );
             if refund <= 0 {
                 return Err(AppError::new("error.refund_zero"));
@@ -186,7 +188,7 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
             total_minor = total_minor
                 .checked_add(refund)
                 .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
-            selections.push((item, *quantity, refund));
+            selections.push((item, quantity, refund, selection.disposition));
         }
 
         if total_minor <= 0 {
@@ -210,20 +212,22 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
             },
         )?;
 
-        for (item, quantity, refund) in &selections {
-            returns_repo::insert_item(tx, return_id, item.id, *quantity, *refund)?;
+        for (item, quantity, refund, disposition) in &selections {
+            returns_repo::insert_item(tx, return_id, item.id, *quantity, *refund, *disposition)?;
             sales::apply_refund(tx, item.id, *quantity, *refund)?;
-            stock::write_movement(
-                tx,
-                item.original_product_id,
-                *quantity,
-                MovementType::Return,
-                None,
-                Some(return_id),
-                actor.user_id,
-                Some(&return_no),
-                now,
-            )?;
+            if *disposition == crate::domain::returns::ReturnDisposition::Sellable {
+                stock::write_movement(
+                    tx,
+                    item.original_product_id,
+                    *quantity,
+                    MovementType::Return,
+                    None,
+                    Some(return_id),
+                    actor.user_id,
+                    Some(&return_no),
+                    now,
+                )?;
+            }
         }
 
         let refreshed = sales::items(tx, sale.id)?;

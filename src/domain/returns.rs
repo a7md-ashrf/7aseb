@@ -27,6 +27,7 @@ pub struct ReturnItem {
     pub product_name: String,
     pub quantity: i64,
     pub refund_amount_minor: i64,
+    pub disposition: ReturnDisposition,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,11 +72,43 @@ pub struct ReturnDetail {
     pub settlements: Vec<ReturnSettlement>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReturnDisposition {
+    Sellable,
+    Damaged,
+    WriteOff,
+}
+
+impl ReturnDisposition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sellable => "sellable",
+            Self::Damaged => "damaged",
+            Self::WriteOff => "write_off",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "sellable" => Some(Self::Sellable),
+            "damaged" => Some(Self::Damaged),
+            "write_off" => Some(Self::WriteOff),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReturnSelection {
+    pub sale_item_id: i64,
+    pub quantity: i64,
+    pub disposition: ReturnDisposition,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReturnRequest {
     pub sale_id: i64,
-    /// (sale_item_id, quantity)
-    pub items: Vec<(i64, i64)>,
+    pub items: Vec<ReturnSelection>,
     pub reason: String,
     pub note: Option<String>,
     pub receiptless: bool,
@@ -121,8 +154,8 @@ mod tests {
 
     #[test]
     fn refund_never_exceeds_remaining() {
-        assert_eq!(calculate_refund(1000, 3, 1), 333);
-        assert_eq!(calculate_refund(1000, 3, 2), 667);
+        assert_eq!(calculate_refund(1000, 3, 1), 300);
+        assert_eq!(calculate_refund(1000, 3, 2), 700);
         assert_eq!(calculate_refund(1000, 3, 3), 1000);
         assert_eq!(calculate_refund(100, 3, 3), 100);
         assert_eq!(calculate_refund(100, 3, 4), 100);

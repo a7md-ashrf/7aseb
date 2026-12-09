@@ -191,15 +191,21 @@ pub fn close_stale(conn: &Connection, now: i64) -> AppResult<Vec<Shift>> {
 }
 
 pub fn list_all(conn: &Connection, from: i64, to: i64, limit: i64) -> AppResult<Vec<Shift>> {
-    let sql = format!(
+    let mut sql = format!(
         "SELECT {SHIFT_COLUMNS} FROM shifts s JOIN users u ON u.id = s.user_id
          WHERE s.started_at >= ?1 AND s.started_at < ?2
-         ORDER BY s.started_at DESC LIMIT ?3"
+         ORDER BY s.started_at DESC"
     );
+    if limit > 0 {
+        sql.push_str(" LIMIT ?3");
+    }
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
-    let rows = stmt
-        .query_map(params![from, to, limit.clamp(1, 5000)], map_shift)
-        .map_err(AppError::from)?;
+    let rows = if limit > 0 {
+        stmt.query_map(params![from, to, limit.clamp(1, 5000)], map_shift)
+    } else {
+        stmt.query_map(params![from, to], map_shift)
+    }
+    .map_err(AppError::from)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
 
@@ -210,15 +216,21 @@ pub fn list_for_user(
     to: i64,
     limit: i64,
 ) -> AppResult<Vec<Shift>> {
-    let sql = format!(
+    let mut sql = format!(
         "SELECT {SHIFT_COLUMNS} FROM shifts s JOIN users u ON u.id = s.user_id
          WHERE s.user_id = ?1 AND s.started_at >= ?2 AND s.started_at < ?3
-         ORDER BY s.started_at DESC LIMIT ?4"
+         ORDER BY s.started_at DESC"
     );
+    if limit > 0 {
+        sql.push_str(" LIMIT ?4");
+    }
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
-    let rows = stmt
-        .query_map(params![user_id, from, to, limit.clamp(1, 5000)], map_shift)
-        .map_err(AppError::from)?;
+    let rows = if limit > 0 {
+        stmt.query_map(params![user_id, from, to, limit.clamp(1, 5000)], map_shift)
+    } else {
+        stmt.query_map(params![user_id, from, to], map_shift)
+    }
+    .map_err(AppError::from)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
 

@@ -34,7 +34,9 @@ pub fn SetupForm() -> Element {
                 button {
                     class: "btn btn-primary btn-block",
                     r#type: "button",
-                    onclick: move |_| { navigator.push(Route::Login {}); },
+                    onclick: move |_| {
+                        navigator.push(Route::Login {});
+                    },
                     "{tr(\"login_button\")}"
                 }
             }
@@ -48,7 +50,7 @@ pub fn SetupForm() -> Element {
                 on_continue: move |_| {
                     state.has_users.set(true);
                     navigator.push(Route::Login {});
-                }
+                },
             }
         };
     }
@@ -148,7 +150,11 @@ pub fn SetupForm() -> Element {
                             class: "input-action",
                             r#type: "button",
                             onclick: move |_| show_password.toggle(),
-                            if *show_password.read() { "{tr(\"hide_password\")}" } else { "{tr(\"show_password\")}" }
+                            if *show_password.read() {
+                                "{tr(\"hide_password\")}"
+                            } else {
+                                "{tr(\"show_password\")}"
+                            }
                         }
                     }
                     small { class: "field-hint", "{tr(\"error.password_short\")}" }
@@ -172,7 +178,11 @@ pub fn SetupForm() -> Element {
                     span { "{tr(\"generate_recovery_code\")}" }
                 }
                 FieldError { message: error.read().clone() }
-                button { class: "btn btn-primary btn-block btn-lg", r#type: "submit", "{tr(\"setup\")}" }
+                button {
+                    class: "btn btn-primary btn-block btn-lg",
+                    r#type: "submit",
+                    "{tr(\"setup\")}"
+                }
             }
         }
     }
@@ -187,7 +197,9 @@ pub(crate) fn RecoveryCodeCard(code: String, on_continue: EventHandler<()>) -> E
     let code_for_copy = code.clone();
     rsx! {
         div { class: "auth-card recovery-card",
-            div { class: "recovery-icon", Icon { name: "key-round", size: 28 } }
+            div { class: "recovery-icon",
+                Icon { name: "key-round", size: 28 }
+            }
             h2 { "{tr(\"recovery_code\")}" }
             p { class: "muted", "{tr(\"recovery_code_warning\")}" }
             code { class: "recovery-code", dir: "ltr", "{code}" }
@@ -198,12 +210,16 @@ pub(crate) fn RecoveryCodeCard(code: String, on_continue: EventHandler<()>) -> E
                     onclick: move |_| {
                         let script = format!(
                             "const t=document.createElement('textarea');t.value='{}';document.body.appendChild(t);t.select();document.execCommand('copy');t.remove();",
-                            code_for_copy
+                            code_for_copy,
                         );
                         let _ = document::eval(&script);
                         copied.set(true);
                     },
-                    if *copied.read() { "{tr(\"code_copied\")}" } else { "{tr(\"copy_code\")}" }
+                    if *copied.read() {
+                        "{tr(\"code_copied\")}"
+                    } else {
+                        "{tr(\"copy_code\")}"
+                    }
                 }
                 button {
                     class: "btn btn-primary",
@@ -255,7 +271,7 @@ pub fn LoginForm() -> Element {
     let cash_drawer = state.settings.read().cash_drawer_enabled;
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
-    let mut opening_float = use_signal(|| "0.00".to_string());
+    let mut opening_float = use_signal(|| "0".to_string());
     let mut show_password = use_signal(|| false);
     let mut error = use_signal(|| Option::<String>::None);
     let mut active_shift = use_signal(|| Option::<Shift>::None);
@@ -380,7 +396,11 @@ pub fn LoginForm() -> Element {
                             class: "input-action",
                             r#type: "button",
                             onclick: move |_| show_password.toggle(),
-                            if *show_password.read() { "{tr(\"hide_password\")}" } else { "{tr(\"show_password\")}" }
+                            if *show_password.read() {
+                                "{tr(\"hide_password\")}"
+                            } else {
+                                "{tr(\"show_password\")}"
+                            }
                         }
                     }
                 }
@@ -389,7 +409,7 @@ pub fn LoginForm() -> Element {
                         span { "{tr(\"opening_float\")}" }
                         input {
                             r#type: "text",
-                            inputmode: "decimal",
+                            inputmode: "numeric",
                             dir: "ltr",
                             value: "{opening_float}",
                             oninput: move |event| opening_float.set(event.value()),
@@ -398,13 +418,19 @@ pub fn LoginForm() -> Element {
                     }
                 }
                 FieldError { message: error.read().clone() }
-                button { class: "btn btn-primary btn-block btn-lg", r#type: "submit", "{tr(\"login_button\")}" }
+                button {
+                    class: "btn btn-primary btn-block btn-lg",
+                    r#type: "submit",
+                    "{tr(\"login_button\")}"
+                }
             }
             div { class: "auth-links",
                 button {
                     class: "link-btn",
                     r#type: "button",
-                    onclick: move |_| { navigator.push(Route::Forgot {}); },
+                    onclick: move |_| {
+                        navigator.push(Route::Forgot {});
+                    },
                     "{tr(\"forgot_password\")}"
                 }
             }
@@ -420,18 +446,21 @@ pub fn LoginForm() -> Element {
                         onclick: move |_| active_shift.set(None),
                         "{tr(\"cancel\")}"
                     }
-                    button {
-                        class: "btn btn-danger",
-                        r#type: "button",
-                        onclick: force_end,
-                        "{tr(\"force_end_shift\")}"
-                    }
+                    button { class: "btn btn-danger", r#type: "button", onclick: force_end, "{tr(\"force_end_shift\")}" }
                 },
                 div { class: "stack",
                     p { class: "muted", "{tr(\"auth.active_shift_desc\")}" }
                     div { class: "info-grid",
-                        div { span { class: "muted small", "{tr(\"user\")}" } strong { "{shift.user_name}" } }
-                        div { span { class: "muted small", "{tr(\"opened_at\")}" } strong { dir: "ltr", "{crate::platform::clock::format_datetime(shift.started_at)}" } }
+                        div {
+                            span { class: "muted small", "{tr(\"user\")}" }
+                            strong { "{shift.user_name}" }
+                        }
+                        div {
+                            span { class: "muted small", "{tr(\"opened_at\")}" }
+                            strong { dir: "ltr",
+                                "{crate::platform::clock::format_datetime(shift.started_at)}"
+                            }
+                        }
                     }
                     p { class: "muted small", "{tr(\"force_end_shift_desc\")}" }
                     FieldError { message: approval_error.read().clone() }
@@ -538,13 +567,19 @@ pub fn ForgotForm() -> Element {
                     }
                 }
                 FieldError { message: error.read().clone() }
-                button { class: "btn btn-primary btn-block btn-lg", r#type: "submit", "{tr(\"reset_password\")}" }
+                button {
+                    class: "btn btn-primary btn-block btn-lg",
+                    r#type: "submit",
+                    "{tr(\"reset_password\")}"
+                }
             }
             div { class: "auth-links",
                 button {
                     class: "link-btn",
                     r#type: "button",
-                    onclick: move |_| { navigator.push(Route::Login {}); },
+                    onclick: move |_| {
+                        navigator.push(Route::Login {});
+                    },
                     "{tr(\"back\")}"
                 }
             }
@@ -571,7 +606,9 @@ pub fn ChangePasswordForm() -> Element {
                 button {
                     class: "btn btn-primary btn-block",
                     r#type: "button",
-                    onclick: move |_| { navigator.push(Route::Login {}); },
+                    onclick: move |_| {
+                        navigator.push(Route::Login {});
+                    },
                     "{tr(\"login_button\")}"
                 }
             }
@@ -651,7 +688,11 @@ pub fn ChangePasswordForm() -> Element {
                     }
                 }
                 FieldError { message: error.read().clone() }
-                button { class: "btn btn-primary btn-block btn-lg", r#type: "submit", "{tr(\"save\")}" }
+                button {
+                    class: "btn btn-primary btn-block btn-lg",
+                    r#type: "submit",
+                    "{tr(\"save\")}"
+                }
             }
         }
     }

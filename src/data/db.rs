@@ -35,6 +35,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0007_rbac_stock_and_receivables",
         include_str!("migrations/0007_rbac_stock_and_receivables.sql"),
     ),
+    (
+        "0008_return_disposition_and_hardening",
+        include_str!("migrations/0008_return_disposition_and_hardening.sql"),
+    ),
+    (
+        "0009_versatile_stock_keys_and_category_delete",
+        include_str!("migrations/0009_versatile_stock_keys_and_category_delete.sql"),
+    ),
 ];
 
 /// Thread-safe handle to the single local SQLite connection.
@@ -381,7 +389,7 @@ fn migrate(conn: &Connection) -> AppResult<()> {
 /// restored/legacy database may contain old inconsistencies that should be
 /// surfaced and repaired, not made invisible.
 pub fn check_app_invariants(conn: &Connection) -> AppResult<Vec<String>> {
-    let checks: [(&str, &str); 15] = [
+    let checks: [(&str, &str); 17] = [
         (
             "refund_exceeds_sale_line",
             "SELECT COUNT(*) FROM sale_items
@@ -451,6 +459,38 @@ pub fn check_app_invariants(conn: &Connection) -> AppResult<Vec<String>> {
             "debt_entry_balance_invalid",
             "SELECT COUNT(*) FROM debt_ledger_entries e JOIN debts d ON d.id = e.debt_id
              WHERE e.balance_after_minor < 0 OR e.balance_after_minor > d.principal_minor",
+        ),
+        (
+            "sub_egp_money_amount",
+            "SELECT COUNT(*) FROM (
+               SELECT id FROM products WHERE price_minor % 100 <> 0
+                 OR COALESCE(discount_price_minor, 0) % 100 <> 0 OR cost_minor % 100 <> 0
+               UNION ALL SELECT id FROM sales WHERE subtotal_minor % 100 <> 0
+                 OR discount_total_minor % 100 <> 0 OR tax_total_minor % 100 <> 0
+                 OR total_minor % 100 <> 0 OR COALESCE(cash_received_minor, 0) % 100 <> 0
+                 OR COALESCE(change_minor, 0) % 100 <> 0
+               UNION ALL SELECT id FROM sale_items WHERE unit_price_minor % 100 <> 0
+                 OR discount_minor % 100 <> 0 OR tax_minor % 100 <> 0
+                 OR final_amount_minor % 100 <> 0 OR cost_snapshot_minor % 100 <> 0
+                 OR refunded_amount_minor % 100 <> 0
+               UNION ALL SELECT id FROM shifts WHERE opening_float_minor % 100 <> 0
+                 OR COALESCE(counted_cash_minor, 0) % 100 <> 0
+                 OR COALESCE(expected_cash_minor, 0) % 100 <> 0
+                 OR COALESCE(variance_minor, 0) % 100 <> 0
+               UNION ALL SELECT id FROM returns WHERE total_minor % 100 <> 0
+               UNION ALL SELECT id FROM debts WHERE principal_minor % 100 <> 0
+                 OR initial_payment_minor % 100 <> 0 OR initial_outstanding_minor % 100 <> 0
+                 OR outstanding_minor % 100 <> 0
+               UNION ALL SELECT id FROM debt_ledger_entries WHERE amount_minor % 100 <> 0
+                 OR balance_after_minor % 100 <> 0 OR COALESCE(cash_received_minor, 0) % 100 <> 0
+                 OR COALESCE(change_minor, 0) % 100 <> 0
+               UNION ALL SELECT id FROM return_settlements WHERE amount_minor % 100 <> 0
+             )",
+        ),
+        (
+            "tax_rate_not_whole_percent",
+            "SELECT COUNT(*) FROM settings
+             WHERE key = 'tax_rate_bps' AND CAST(value AS INTEGER) % 100 <> 0",
         ),
         (
             "return_settlement_total_mismatch",
@@ -572,6 +612,11 @@ pub fn validate_backup_file(path: &Path) -> AppResult<()> {
             "debt_ledger_entries",
             "return_settlements",
         ]);
+    }
+    if applied.contains("0009_versatile_stock_keys_and_category_delete") {
+        required_tables.push("stock_key_usage_lines");
+    }
+    if applied.contains("0007_rbac_stock_and_receivables") {
         let user_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
             .map_err(AppError::from)?;
@@ -653,6 +698,87 @@ mod tests {
             )
             .unwrap();
         assert_eq!(fts, 1);
+    }
+
+    #[test]
+    fn populated_pre_receivables_database_migrates_without_losing_history() {
+        let conn = Connection::open_in_memory().unwrap();
+        prepare_connection(&conn).unwrap();
+        for (version, sql) in MIGRATIONS.iter().take(6) {
+            conn.execute_batch(sql)
+                .unwrap_or_else(|error| panic!("{version}: {error}"));
+        }
+        conn.execute_batch(
+            "INSERT INTO users(username, display_name, password_hash, role, created_at, updated_at)
+                 VALUES ('u', 'User', 'hash', 'admin', 1, 1);
+             INSERT INTO shifts(user_id, started_at, is_open, opening_float_minor)
+                 VALUES (1, 1, 1, 0);
+             INSERT INTO categories(name, normalized_name, created_at, updated_at)
+                 VALUES ('Cat', 'cat', 1, 1);
+             INSERT INTO products(sku, name, category_id, price_minor, stock_qty, created_at, updated_at)
+                 VALUES ('P1', 'Product', 1, 100, 5, 1, 1);
+             INSERT INTO product_images(product_id, mime_type, bytes, width, height, updated_at)
+                 VALUES (1, 'image/jpeg', X'00', 1, 1, 1);
+             INSERT INTO sales(receipt_no, shift_id, cashier_id, subtotal_minor,
+                 discount_total_minor, tax_total_minor, total_minor, payment_method, status,
+                 return_window_days, tax_rate_bps, tax_inclusive, created_at)
+                 VALUES ('INV-1', 1, 1, 100, 0, 0, 100, 'cash', 'completed', 3, 0, 1, 1);
+             INSERT INTO sale_items(sale_id, product_id, name_snapshot, sku_snapshot,
+                 unit_snapshot, unit_price_minor, discount_minor, quantity, tax_minor,
+                 final_amount_minor, cost_snapshot_minor)
+                 VALUES (1, 1, 'Product', 'P1', '', 100, 0, 1, 0, 100, 50);
+             INSERT INTO returns(return_no, sale_id, shift_id, processed_by, reason,
+                 total_minor, payment_method, created_at)
+                 VALUES ('RET-1', 1, 1, 1, 'reason', 100, 'cash', 1);
+             INSERT INTO return_items(return_id, sale_item_id, quantity, refund_amount_minor)
+                 VALUES (1, 1, 1, 100);
+             INSERT INTO stock_movements(product_id, delta, balance_after, movement_type,
+                 actor_id, created_at)
+                 VALUES (1, 5, 5, 'initial', 1, 1);",
+        )
+        .unwrap();
+
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        conn.execute_batch(MIGRATIONS[6].1).unwrap();
+        let fk_violations = {
+            let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+            stmt.query_map([], |_| Ok(()))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+                .len()
+        };
+        assert_eq!(fk_violations, 0);
+        conn.execute_batch(MIGRATIONS[7].1).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+
+        let item: (i64, Option<i64>, i64) = conn
+            .query_row(
+                "SELECT original_product_id, product_id, final_amount_minor FROM sale_items",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(item, (1, Some(1), 100));
+        let movement: (String, String, Option<i64>) = conn
+            .query_row(
+                "SELECT product_name_snapshot, product_sku_snapshot, product_id FROM stock_movements",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(movement, ("Product".to_string(), "P1".to_string(), Some(1)));
+        let settlement: (String, i64) = conn
+            .query_row(
+                "SELECT kind, amount_minor FROM return_settlements",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(settlement, ("cash".to_string(), 100));
+        assert!(conn
+            .execute("DELETE FROM products WHERE id = 1", [])
+            .is_err());
     }
 
     #[test]

@@ -108,7 +108,10 @@ impl Settings {
             auto_lock_minutes: int("auto_lock_minutes").clamp(0, 240),
             cash_drawer_enabled: boolean("cash_drawer_enabled"),
             tax_enabled: boolean("tax_enabled"),
-            tax_rate_bps: int("tax_rate_bps").clamp(0, 10_000),
+            tax_rate_bps: {
+                let rate = int("tax_rate_bps").clamp(0, 10_000);
+                (((rate + 50) / 100) * 100).clamp(0, 10_000)
+            },
             tax_inclusive: boolean("tax_inclusive"),
             receipt_prefix: with_default("receipt_prefix"),
             receipt_width_mm: int("receipt_width_mm").clamp(58, 120),

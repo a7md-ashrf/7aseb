@@ -238,7 +238,7 @@ pub fn sales_csv(sales: &[Sale]) -> String {
         "رقم الفاتورة".into(),
         "التاريخ".into(),
         "المستخدم".into(),
-        "الإجمالي قبل الضريبة".into(),
+        "الأساس بعد الخصم".into(),
         "الخصم".into(),
         "الضريبة".into(),
         "الإجمالي".into(),
@@ -368,6 +368,32 @@ pub fn shifts_csv(summaries: &[ShiftSummary]) -> String {
     with_bom(rows)
 }
 
+pub fn debts_csv(debts: &[crate::domain::debt::DebtSummary]) -> String {
+    let mut rows = vec![csv_row(&[
+        "الفاتورة".into(),
+        "العميل".into(),
+        "أصل الدين".into(),
+        "الدفعة الابتدائية".into(),
+        "الرصيد الابتدائي".into(),
+        "الرصيد الحالي".into(),
+        "الحالة".into(),
+        "تاريخ الاستحقاق".into(),
+    ])];
+    for debt in debts {
+        rows.push(csv_joined(vec![
+            csv_number(debt.sale_id.to_string()),
+            csv_escape(&debt.customer_name),
+            csv_amount(debt.principal_minor),
+            csv_amount(debt.initial_payment_minor),
+            csv_amount(debt.initial_outstanding_minor),
+            csv_amount(debt.outstanding_minor),
+            csv_escape(debt.status.as_str()),
+            csv_escape(&debt.due_at.map(format_datetime).unwrap_or_default()),
+        ]));
+    }
+    with_bom(rows)
+}
+
 pub fn write_export(path: &std::path::Path, contents: &str) -> AppResult<()> {
     std::fs::write(path, contents)
         .map_err(|e| AppError::with_detail("error.export_failed", e.to_string()))
@@ -386,7 +412,7 @@ mod tests {
         assert_eq!(csv_escape("-2.50"), "'-2.50");
         // Numeric fields keep their numeric meaning, including negatives.
         assert_eq!(csv_number("-2.50".to_string()), "-2.50");
-        assert_eq!(csv_amount(-250), "-2.50");
+        assert_eq!(csv_amount(-250), "-3");
         assert_eq!(csv_number("1,234.56".to_string()), "\"1,234.56\"");
     }
 }

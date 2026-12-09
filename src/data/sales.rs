@@ -234,11 +234,11 @@ pub fn list(conn: &Connection, filter: &SaleFilter) -> AppResult<Vec<Sale>> {
     if filter.refundable_only {
         sql.push_str(" AND s.status <> 'fully_refunded'");
     }
-    args.push(filter.limit.clamp(1, 2000).into());
-    sql.push_str(&format!(
-        " ORDER BY s.created_at DESC, s.id DESC LIMIT ?{}",
-        args.len()
-    ));
+    sql.push_str(" ORDER BY s.created_at DESC, s.id DESC");
+    if filter.limit > 0 {
+        args.push(filter.limit.clamp(1, 2000).into());
+        sql.push_str(&format!(" LIMIT ?{}", args.len()));
+    }
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
     let rows = stmt
         .query_map(rusqlite::params_from_iter(args.iter()), map_sale)
@@ -348,11 +348,20 @@ pub fn net_totals(
     for row in rows {
         let (final_amount, refunded_amount, tax, quantity, refunded_quantity) =
             row.map_err(AppError::from)?;
-        net += final_amount as i128 - refunded_amount as i128;
+        net = net
+            .checked_add(final_amount as i128 - refunded_amount as i128)
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
         if refunded_quantity < quantity && quantity > 0 {
             let kept = quantity as i128 - refunded_quantity as i128;
             // Original SQL rounding: (tax * kept + quantity / 2) / quantity.
-            net_tax += (tax as i128 * kept + quantity as i128 / 2) / quantity as i128;
+            let kept_tax = (tax as i128)
+                .checked_mul(kept)
+                .and_then(|value| value.checked_add(quantity as i128 / 2))
+                .ok_or_else(|| AppError::new("error.numeric_overflow"))?
+                / quantity as i128;
+            net_tax = net_tax
+                .checked_add(kept_tax)
+                .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
         }
     }
     Ok((i128_to_i64(net)?, i128_to_i64(net_tax)?))
@@ -402,11 +411,24 @@ pub fn profit_range(
         }
         let kept = quantity as i128 - refunded_quantity as i128;
         let kept_tax = if quantity > 0 {
-            (tax as i128 * kept + quantity as i128 / 2) / quantity as i128
+            (tax as i128)
+                .checked_mul(kept)
+                .and_then(|value| value.checked_add(quantity as i128 / 2))
+                .ok_or_else(|| AppError::new("error.numeric_overflow"))?
+                / quantity as i128
         } else {
             0
         };
-        profit += (final_amount as i128 - refunded_amount as i128) - kept_tax - kept * cost as i128;
+        let contribution = (final_amount as i128 - refunded_amount as i128)
+            .checked_sub(kept_tax)
+            .and_then(|value| {
+                kept.checked_mul(cost as i128)
+                    .and_then(|cost_total| value.checked_sub(cost_total))
+            })
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
+        profit = profit
+            .checked_add(contribution)
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
     }
     i128_to_i64(profit)
 }

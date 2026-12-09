@@ -93,12 +93,14 @@ impl From<Money> for i64 {
     }
 }
 
-/// Format integer piastres as a decimal string: 123456 -> "1,234.56".
+/// Format piastres as whole EGP: 123456 -> "1,235" (half-up).
+///
+/// The unit of the POS is the Egyptian pound; sub-pound remainders are never
+/// shown to the user. Financial write paths keep stored amounts whole.
 pub fn format_minor(minor: i64) -> String {
     let negative = minor < 0;
     let abs = minor.unsigned_abs();
-    let whole = abs / 100;
-    let cents = abs % 100;
+    let whole = (abs + 50) / 100;
     let whole_str = whole.to_string();
     let mut grouped = String::new();
     for (idx, ch) in whole_str.chars().rev().enumerate() {
@@ -108,15 +110,10 @@ pub fn format_minor(minor: i64) -> String {
         grouped.push(ch);
     }
     let grouped: String = grouped.chars().rev().collect();
-    format!(
-        "{}{}.{:02}",
-        if negative { "-" } else { "" },
-        grouped,
-        cents
-    )
+    format!("{}{}", if negative { "-" } else { "" }, grouped)
 }
 
-fn div_round_half_up_i128(numerator: i128, denominator: i128) -> i128 {
+pub(crate) fn div_round_half_up_i128(numerator: i128, denominator: i128) -> i128 {
     if denominator <= 0 {
         return 0;
     }
@@ -134,6 +131,7 @@ fn div_round_half_up(numerator: i64, denominator: i64) -> i64 {
 ///
 /// Exclusive: tax = round(base * rate / 10_000).
 /// Inclusive: tax = round(base * rate / (10_000 + rate)).
+#[cfg(test)]
 pub fn tax_for_line(base_minor: i64, rate_bps: i64, inclusive: bool, enabled: bool) -> i64 {
     if !enabled || rate_bps <= 0 || base_minor <= 0 {
         return 0;
@@ -155,34 +153,29 @@ pub fn proportional_amount(total_minor: i64, remaining_qty: i64, take_qty: i64) 
     if take_qty >= remaining_qty {
         return total_minor;
     }
-    div_round_half_up_i128(
+    let exact = div_round_half_up_i128(
         total_minor as i128 * take_qty as i128,
         remaining_qty as i128,
-    )
-    .clamp(0, total_minor as i128) as i64
+    );
+    // Refunds are paid in whole Egyptian pounds.
+    let whole = ((exact + 50) / 100) * 100;
+    whole.clamp(0, total_minor as i128) as i64
 }
 
-/// Parse a user-entered decimal amount like `"12.5"` or `"1,234.56"` into piastres.
+/// Parse a user-entered whole Egyptian pound amount such as `"12"` or
+/// `"1,234"` into stored piastres.
 ///
-/// Only ASCII digits, an optional decimal point and **valid thousands separators**
-/// are accepted. Empty/whitespace-only input, mis-placed commas, signs, and more
-/// than two fractional digits are rejected. Returns `None` for anything invalid
-/// so callers cannot silently turn a blank field into zero money.
+/// Decimal points and signs are rejected: the POS has no sub-pound tender.
 pub fn parse_amount(input: &str) -> Option<Money> {
     let trimmed = input.trim();
     if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.starts_with('+') {
         return None;
     }
-    let (whole, fraction) = match trimmed.split_once('.') {
-        Some((whole, fraction)) => (whole, Some(fraction)),
-        None => (trimmed, None),
-    };
-    if whole.is_empty() {
+    if trimmed.contains('.') {
         return None;
     }
-    let whole_digits = if whole.contains(',') {
-        // A grouped integer: 1..=3 digits before the first comma, then groups of 3.
-        let groups: Vec<&str> = whole.split(',').collect();
+    let digits = if trimmed.contains(',') {
+        let groups: Vec<&str> = trimmed.split(',').collect();
         if !groups.iter().enumerate().all(|(index, group)| {
             !group.is_empty()
                 && group.len() <= 3
@@ -193,26 +186,13 @@ pub fn parse_amount(input: &str) -> Option<Money> {
         }
         groups.concat()
     } else {
-        if !whole.chars().all(|c| c.is_ascii_digit()) {
+        if !trimmed.chars().all(|c| c.is_ascii_digit()) {
             return None;
         }
-        whole.to_string()
+        trimmed.to_string()
     };
-    let whole_minor = whole_digits.parse::<i64>().ok()?.checked_mul(100)?;
-    let frac_minor = match fraction {
-        None => 0,
-        Some(f) => {
-            if f.is_empty() || f.len() > 2 || !f.chars().all(|c| c.is_ascii_digit()) {
-                return None;
-            }
-            let mut padded = f.to_string();
-            while padded.len() < 2 {
-                padded.push('0');
-            }
-            padded.parse::<i64>().ok()?
-        }
-    };
-    Some(Money(whole_minor.checked_add(frac_minor)?))
+    let egp = digits.parse::<i64>().ok()?;
+    Some(Money(egp.checked_mul(100)?))
 }
 
 #[cfg(test)]
@@ -221,18 +201,18 @@ mod tests {
 
     #[test]
     fn formats_money() {
-        assert_eq!(format_minor(123456), "1,234.56");
-        assert_eq!(format_minor(5), "0.05");
-        assert_eq!(format_minor(-250), "-2.50");
+        assert_eq!(format_minor(123456), "1,235");
+        assert_eq!(format_minor(100), "1");
+        assert_eq!(format_minor(-250), "-3");
     }
 
     #[test]
     fn parses_amounts() {
         assert_eq!(parse_amount("12"), Some(Money(1200)));
-        assert_eq!(parse_amount("12.5"), Some(Money(1250)));
-        assert_eq!(parse_amount("12.50"), Some(Money(1250)));
-        assert_eq!(parse_amount("1,234.56"), Some(Money(123456)));
-        assert_eq!(parse_amount("1,234,567.89"), Some(Money(123456789)));
+        assert_eq!(parse_amount("1,234"), Some(Money(123400)));
+        assert_eq!(parse_amount("1,234,567"), Some(Money(123456700)));
+        assert_eq!(parse_amount("12.5"), None);
+        assert_eq!(parse_amount("12.50"), None);
         assert_eq!(parse_amount("12.345"), None);
         assert_eq!(parse_amount("-1"), None);
         assert_eq!(parse_amount("+1"), None);
@@ -246,8 +226,11 @@ mod tests {
         assert_eq!(parse_amount("1,234,56"), None);
         assert_eq!(parse_amount("1."), None);
         assert_eq!(parse_amount(".5"), None);
-        assert_eq!(parse_amount("92233720368547758.07"), Some(Money(i64::MAX)));
-        assert_eq!(parse_amount("92233720368547758.08"), None);
+        assert_eq!(
+            parse_amount("92233720368547758"),
+            Some(Money(9223372036854775800))
+        );
+        assert_eq!(parse_amount("92233720368547759"), None);
     }
 
     #[test]
@@ -270,10 +253,10 @@ mod tests {
 
     #[test]
     fn proportional_refunds() {
-        assert_eq!(proportional_amount(1000, 3, 1), 333);
-        assert_eq!(proportional_amount(1000, 3, 2), 667);
+        assert_eq!(proportional_amount(1000, 3, 1), 300);
+        assert_eq!(proportional_amount(1000, 3, 2), 700);
         assert_eq!(proportional_amount(1000, 3, 3), 1000);
-        assert_eq!(proportional_amount(1, 2, 1), 1);
+        assert_eq!(proportional_amount(1, 2, 1), 0);
         assert_eq!(proportional_amount(1, 2, 2), 1);
         assert_eq!(proportional_amount(0, 2, 1), 0);
     }

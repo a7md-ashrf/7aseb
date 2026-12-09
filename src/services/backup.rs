@@ -186,7 +186,7 @@ pub fn validate(path: &Path) -> AppResult<()> {
 
 /// A backup may be bound to an Argon2 pepper that lives only in the environment.
 /// Check before replacing the live DB so a restore cannot brick the next start.
-fn backup_requires_pepper(path: &Path) -> AppResult<bool> {
+fn backup_pepper_info(path: &Path) -> AppResult<(bool, Option<String>)> {
     let conn = Connection::open_with_flags(
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -200,7 +200,15 @@ fn backup_requires_pepper(path: &Path) -> AppResult<bool> {
         )
         .optional()
         .map_err(|e| err_detail("error.backup_invalid", e.to_string()))?;
-    Ok(marker.as_deref() == Some("1"))
+    let verifier: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_meta WHERE key = 'pepper_verifier'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| err_detail("error.backup_invalid", e.to_string()))?;
+    Ok((marker.as_deref() == Some("1"), verifier))
 }
 
 const RESTORE_MARKER_PREFIX: &str = "pending-restore-";
@@ -255,7 +263,7 @@ pub fn flush_pending_restore_audit(db: &Db, paths: &Paths) -> AppResult<()> {
         {
             Some(value) => value,
             None => {
-                let _ = std::fs::remove_file(&path);
+                tracing::warn!(path = %path.display(), "invalid pending restore marker; leaving it for inspection");
                 continue;
             }
         };
@@ -267,12 +275,12 @@ pub fn flush_pending_restore_audit(db: &Db, paths: &Paths) -> AppResult<()> {
                     conn.query_row("SELECT COUNT(*) FROM users WHERE id = ?1", [id], |row| {
                         row.get::<_, i64>(0)
                     })
-                    .unwrap_or(0)
+                    .map_err(AppError::from)?
                         > 0
                 }
                 None => false,
             };
-            let _ = audit::log(
+            audit::log(
                 &conn,
                 if actor_exists { actor_id } else { None },
                 "backup_restored",
@@ -289,9 +297,9 @@ pub fn flush_pending_restore_audit(db: &Db, paths: &Paths) -> AppResult<()> {
                     .get("at")
                     .and_then(|value| value.as_i64())
                     .unwrap_or_else(now_ms),
-            );
+            )?;
         }
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).map_err(AppError::from)?;
     }
     Ok(())
 }
@@ -308,19 +316,29 @@ pub fn restore(
     crate::services::users::require_admin_db(db, actor)?;
     crate::services::auth::require_current_password(db, hasher, actor.user_id, current_password)?;
     db_mod::validate_backup_file(backup_path)?;
-    if backup_requires_pepper(backup_path)? {
+    let (requires_pepper, verifier) = backup_pepper_info(backup_path)?;
+    if requires_pepper {
         let pepper = std::env::var("HASEB_PASSWORD_PEPPER")
             .ok()
             .filter(|value| !value.trim().is_empty());
-        let usable = pepper
+        let decoded = pepper
             .as_deref()
-            .and_then(|value| decode_pepper(value).ok())
-            .is_some();
-        if !usable {
+            .and_then(|value| decode_pepper(value).ok().flatten());
+        let Some(decoded) = decoded else {
             return Err(err_detail(
                 "error.pepper_missing",
                 "backup requires HASEB_PASSWORD_PEPPER; set it before restoring",
             ));
+        };
+        if let Some(verifier) = verifier {
+            let candidate = PasswordHasher::new(Some(decoded));
+            if !candidate.verify(crate::services::password::PEPPER_VERIFIER_TEXT, &verifier) {
+                return Err(AppError::new("error.pepper_mismatch"));
+            }
+        } else {
+            tracing::warn!(
+                "backup has no pepper verifier; cannot prove the supplied pepper is correct"
+            );
         }
     }
 
@@ -344,9 +362,9 @@ pub fn restore(
 
 pub fn format_size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+        format!("{} MB", (bytes + 512 * 1024) / (1024 * 1024))
     } else if bytes >= 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
+        format!("{} KB", (bytes + 512) / 1024)
     } else {
         format!("{bytes} B")
     }

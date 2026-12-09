@@ -1,7 +1,6 @@
 use crate::data::db::Db;
 use crate::data::{audit, products, stock, stock_keys, users};
 use crate::domain::errors::{AppError, AppResult};
-use crate::domain::product::Product;
 use crate::domain::user::{Actor, Role};
 use crate::platform::clock::now_ms;
 use crate::services::password::{normalize_recovery_code, recovery_code, PasswordHasher};
@@ -16,19 +15,16 @@ fn selector_for(code: &str) -> String {
     normalize_recovery_code(code).chars().take(12).collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn generate(
     actor: &Actor,
     db: &Db,
     hasher: &PasswordHasher,
     current_password: &str,
     cashier_id: i64,
-    product_id: i64,
-    max_quantity: i64,
     expires_at: i64,
     batch_count: usize,
 ) -> AppResult<Vec<GeneratedStockKey>> {
-    if max_quantity <= 0 || batch_count == 0 || batch_count > 50 || expires_at <= now_ms() {
+    if batch_count == 0 || batch_count > 50 || expires_at <= now_ms() {
         return Err(AppError::new("error.stock_key_invalid"));
     }
     crate::services::auth::require_current_password(db, hasher, actor.user_id, current_password)?;
@@ -47,8 +43,6 @@ pub fn generate(
         if !cashier.is_active || cashier.role != Role::Cashier {
             return Err(AppError::new("error.stock_key_wrong_user"));
         }
-        let product = products::find(tx, product_id)?
-            .ok_or_else(|| AppError::new("error.product_missing"))?;
         let mut generated = Vec::new();
         for (code, selector, hash) in candidates {
             if stock_keys::find_by_selector(tx, &selector)?.is_some() {
@@ -60,10 +54,6 @@ pub fn generate(
                 &hash,
                 cashier_id,
                 actor.user_id,
-                product_id,
-                &product.name,
-                &product.sku,
-                max_quantity,
                 now,
                 expires_at,
             )?;
@@ -76,9 +66,6 @@ pub fn generate(
                 Some(serde_json::json!({
                     "cashier_id": cashier_id,
                     "cashier": cashier.display_name,
-                    "product_id": product_id,
-                    "sku": product.sku,
-                    "max_quantity": max_quantity,
                     "expires_at": expires_at
                 })),
                 actor.shift_id,
@@ -90,25 +77,50 @@ pub fn generate(
     })
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct StockKeyConsumption {
+    pub key_id: i64,
+    pub total_quantity: i64,
+    pub lines: Vec<(String, i64)>,
+}
+
 pub fn consume(
     actor: &Actor,
     db: &Db,
     hasher: &PasswordHasher,
     code: &str,
-    quantity: i64,
     reason: &str,
-) -> AppResult<Product> {
+    lines: &[(i64, i64)],
+) -> AppResult<StockKeyConsumption> {
     let reason = reason.trim();
     if reason.is_empty() {
         return Err(AppError::new("error.reason_required"));
     }
-    if quantity <= 0 {
-        return Err(AppError::new("error.quantity_positive"));
+    if lines.is_empty() {
+        return Err(AppError::new("error.return_no_items"));
+    }
+    let mut order = Vec::new();
+    let mut totals = std::collections::HashMap::<i64, i64>::new();
+    for (product_id, quantity) in lines {
+        if *quantity <= 0 {
+            return Err(AppError::new("error.quantity_positive"));
+        }
+        let total = totals.entry(*product_id).or_insert_with(|| {
+            order.push(*product_id);
+            0
+        });
+        *total = total
+            .checked_add(*quantity)
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
     }
     let now = now_ms();
     let selector = selector_for(code);
+    let scope = format!("stock_key:{}", actor.user_id);
     let candidate = {
         let conn = db.lock()?;
+        if users::is_locked(&conn, &scope, now)? {
+            return Err(AppError::new("auth.locked"));
+        }
         stock_keys::find_by_selector(&conn, &selector)?
     };
     let canonical = normalize_recovery_code(code);
@@ -118,7 +130,6 @@ pub fn consume(
     };
     if !valid {
         let conn = db.lock()?;
-        let scope = format!("stock_key:{}", actor.user_id);
         let _ = users::record_throttle_failure(&conn, &scope, now, 5, 60)?;
         return Err(AppError::new("error.stock_key_invalid"));
     }
@@ -145,26 +156,47 @@ pub fn consume(
         if now >= key.expires_at {
             return Err(AppError::new("error.stock_key_expired"));
         }
-        if quantity > key.max_quantity {
-            return Err(AppError::new("error.stock_key_quantity_exceeded"));
+        let mut summary_lines = Vec::new();
+        let mut total_quantity = 0i64;
+        for product_id in &order {
+            let quantity = totals[product_id];
+            let product = products::find(tx, *product_id)?
+                .ok_or_else(|| AppError::new("error.product_missing"))?;
+            if !product.is_active {
+                return Err(AppError::new("error.product_inactive"));
+            }
+            let new_balance = stock::write_movement(
+                tx,
+                *product_id,
+                quantity,
+                stock::MovementType::Adjustment,
+                None,
+                None,
+                actor.user_id,
+                Some(reason),
+                now,
+            )?;
+            let movement_id: i64 = tx
+                .query_row("SELECT last_insert_rowid()", [], |row| row.get(0))
+                .map_err(AppError::from)?;
+            stock_keys::insert_usage_line(
+                tx,
+                key.id,
+                movement_id,
+                *product_id,
+                &product.name,
+                &product.sku,
+                quantity,
+                product.stock_qty,
+                new_balance,
+                now,
+            )?;
+            total_quantity = total_quantity
+                .checked_add(quantity)
+                .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
+            summary_lines.push((product.name, quantity));
         }
-        let product = products::find(tx, key.original_product_id)?
-            .ok_or_else(|| AppError::new("error.product_deleted"))?;
-        let new_balance = stock::write_movement(
-            tx,
-            key.original_product_id,
-            quantity,
-            stock::MovementType::Adjustment,
-            None,
-            None,
-            actor.user_id,
-            Some(reason),
-            now,
-        )?;
-        let movement_id: i64 = tx
-            .query_row("SELECT last_insert_rowid()", [], |row| row.get(0))
-            .map_err(AppError::from)?;
-        stock_keys::consume(tx, key.id, now, shift_id, movement_id)?;
+        stock_keys::consume(tx, key.id, now, shift_id)?;
         users::reset_throttle(tx, &format!("stock_key:{}", actor.user_id))?;
         audit::log(
             tx,
@@ -173,22 +205,21 @@ pub fn consume(
             "stock_authorization_key",
             Some(&key.id.to_string()),
             Some(serde_json::json!({
-                "product_id": key.original_product_id,
-                "sku": key.product_sku_snapshot,
-                "quantity": quantity,
-                "max_quantity": key.max_quantity,
-                "old_stock": product.stock_qty,
-                "new_stock": new_balance,
-                "stock_movement_id": movement_id,
+                "lines": summary_lines.clone(),
+                "total_quantity": total_quantity,
                 "shift_id": shift_id,
                 "reason": reason
             })),
             actor.shift_id,
             now,
         )?;
-        Ok(key.original_product_id)
+        Ok(StockKeyConsumption {
+            key_id: key.id,
+            total_quantity,
+            lines: summary_lines,
+        })
     })?;
-    crate::services::catalog::find_product(db, key_id)
+    Ok(key_id)
 }
 
 pub fn list(

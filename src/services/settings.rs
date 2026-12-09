@@ -32,7 +32,7 @@ pub fn validate(settings: &Settings) -> AppResult<()> {
     if !(0..=240).contains(&settings.auto_lock_minutes) {
         return Err(AppError::new("error.auto_lock"));
     }
-    if !(0..=10_000).contains(&settings.tax_rate_bps) {
+    if !(0..=10_000).contains(&settings.tax_rate_bps) || settings.tax_rate_bps % 100 != 0 {
         return Err(AppError::new("error.tax_rate"));
     }
     if settings.tax_enabled && settings.tax_rate_bps <= 0 {

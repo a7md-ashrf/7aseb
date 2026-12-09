@@ -11,7 +11,9 @@ pub fn AccountPage() -> Element {
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let Some(user) = state.user() else {
-        return rsx! { p { "{tr(\"login_required\")}" } };
+        return rsx! {
+            p { "{tr(\"login_required\")}" }
+        };
     };
     let user_id = user.id;
 
@@ -94,16 +96,24 @@ pub fn AccountPage() -> Element {
             div { class: "grid two-col",
                 SectionCard { title: tr("nav.account").to_string(),
                     div { class: "user-profile",
-                        div { class: "avatar large", "{user.display_name.chars().next().unwrap_or('7')}" }
+                        div { class: "avatar large",
+                            "{user.display_name.chars().next().unwrap_or('7')}"
+                        }
                         div {
                             h3 { "{user.display_name}" }
                             p { class: "muted", dir: "ltr", "@{user.username}" }
                         }
                     }
                     dl { class: "detail-list",
-                        div { dt { "{tr(\"created_at\")}" } dd { dir: "ltr", "{format_datetime(user.created_at)}" } }
+                        div {
+                            dt { "{tr(\"created_at\")}" }
+                            dd { dir: "ltr", "{format_datetime(user.created_at)}" }
+                        }
                         if let Some(last) = user.last_login_at {
-                            div { dt { "{tr(\"last_login\")}" } dd { dir: "ltr", "{format_datetime(last)}" } }
+                            div {
+                                dt { "{tr(\"last_login\")}" }
+                                dd { dir: "ltr", "{format_datetime(last)}" }
+                            }
                         }
                     }
                 }
@@ -169,7 +179,9 @@ pub fn AccountPage() -> Element {
                         }
                         FieldError { message: error.read().clone() }
                         div { class: "row end",
-                            button { class: "btn btn-primary", r#type: "submit", "{tr(\"save_changes\")}" }
+                            button { class: "btn btn-primary", r#type: "submit",
+                                "{tr(\"save_changes\")}"
+                            }
                         }
                     }
                 }
@@ -199,7 +211,9 @@ pub fn AccountPage() -> Element {
                                 oninput: move |event| recovery_password.set(event.value()),
                             }
                         }
-                        button { class: "btn btn-secondary", r#type: "submit", "{tr(\"generate_recovery\")}" }
+                        button { class: "btn btn-secondary", r#type: "submit",
+                            "{tr(\"generate_recovery\")}"
+                        }
                     }
                     FieldError { message: recovery_error.read().clone() }
                     p { class: "muted small", "{tr(\"security_hint\")}" }

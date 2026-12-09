@@ -154,7 +154,9 @@ pub fn ShiftPage() -> Element {
             }
 
             match current {
-                None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                None => rsx! {
+                    Spinner { label: Some(tr("loading").to_string()) }
+                },
                 Some(Err(failure)) => rsx! {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
@@ -183,7 +185,9 @@ pub fn ShiftPage() -> Element {
                 title: tr("shift_history").to_string(),
                 subtitle: Some(tr("shift_period").to_string()),
                 match history() {
-                    None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                    None => rsx! {
+                        Spinner { label: Some(tr("loading").to_string()) }
+                    },
                     Some(Err(failure)) => rsx! {
                         EmptyState {
                             title: tr(&failure.key).to_string(),
@@ -194,10 +198,7 @@ pub fn ShiftPage() -> Element {
                     Some(Ok(list)) => {
                         if list.is_empty() {
                             rsx! {
-                                EmptyState {
-                                    title: tr("no_data").to_string(),
-                                    icon: Some("clock".to_string()),
-                                }
+                                EmptyState { title: tr("no_data").to_string(), icon: Some("clock".to_string()) }
                             }
                         } else {
                             rsx! {
@@ -266,7 +267,7 @@ pub fn ShiftPage() -> Element {
                                 span { "{tr(\"counted_cash\")}" }
                                 input {
                                     r#type: "text",
-                                    inputmode: "decimal",
+                                    inputmode: "numeric",
                                     dir: "ltr",
                                     class: "amount-input",
                                     value: "{counted}",
@@ -310,7 +311,11 @@ pub fn ShiftPage() -> Element {
                             r#type: "button",
                             disabled: *busy.read(),
                             onclick: move |_| confirm_close(),
-                            if *busy.read() { "{tr(\"loading\")}" } else { "{tr(\"end_shift\")}" }
+                            if *busy.read() {
+                                "{tr(\"loading\")}"
+                            } else {
+                                "{tr(\"end_shift\")}"
+                            }
                         }
                     }
                 }
@@ -330,6 +335,15 @@ fn ShiftDetail(
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let shift = &summary.shift;
+    let mut clock = use_signal(|| 0u64);
+    use_future(move || async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            clock += 1;
+        }
+    });
+    let _ = clock();
+    let duration = duration_label(shift.started_at, None, lang);
     rsx! {
         div { class: "stat-grid",
             StatCard {
@@ -351,6 +365,28 @@ fn ShiftDetail(
                 icon: Some("credit-card".to_string()),
             }
             StatCard {
+                label: tr("credit_sales").to_string(),
+                value: crate::domain::money::format_minor(summary.credit_sales_minor),
+                tone: Some("tone-amber".to_string()),
+                icon: Some("wallet".to_string()),
+            }
+            StatCard {
+                label: tr("debt_collections").to_string(),
+                value: crate::domain::money::format_minor(
+                    summary
+                        .debt_cash_collections_minor
+                        .saturating_add(summary.debt_card_collections_minor),
+                ),
+                tone: Some("tone-green".to_string()),
+                icon: Some("banknote".to_string()),
+            }
+            StatCard {
+                label: tr("debt_reductions").to_string(),
+                value: crate::domain::money::format_minor(summary.debt_return_reductions_minor),
+                tone: Some("tone-blue".to_string()),
+                icon: Some("rotate-ccw".to_string()),
+            }
+            StatCard {
                 label: tr("refunds").to_string(),
                 value: crate::domain::money::format_minor(summary.refunds_total_minor),
                 hint: Some(format!("{} {}", summary.refunds_count, tr("refunds"))),
@@ -361,25 +397,41 @@ fn ShiftDetail(
 
         SectionCard {
             title: tr("current_shift").to_string(),
-            subtitle: Some(format!(
-                "{} · {}",
-                shift.user_name,
-                format_datetime(shift.started_at)
-            )),
+            subtitle: Some(format!("{} · {}", shift.user_name, format_datetime(shift.started_at))),
             actions: rsx! {
                 Badge { label: tr("shift_open").to_string(), tone: Some("success".to_string()) }
             },
             div { class: "shift-detail-grid",
                 div { class: "detail-list",
-                    div { class: "summary-row", span { "{tr(\"user\")}" } strong { "{shift.user_name}" } }
-                    div { class: "summary-row", span { "{tr(\"started\")}" } strong { dir: "ltr", "{format_datetime(shift.started_at)}" } }
-                    div { class: "summary-row", span { "{tr(\"duration\")}" } strong { dir: "ltr", "{duration_label(shift.started_at, None, lang)}" } }
-                    div { class: "summary-row", span { "{tr(\"sales_count\")}" } strong { dir: "ltr", "{summary.sales_count}" } }
-                    div { class: "summary-row", span { "{tr(\"sales_total\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(summary.sales_gross_minor)}" } }
+                    div { class: "summary-row",
+                        span { "{tr(\"user\")}" }
+                        strong { "{shift.user_name}" }
+                    }
+                    div { class: "summary-row",
+                        span { "{tr(\"started\")}" }
+                        strong { dir: "ltr", "{format_datetime(shift.started_at)}" }
+                    }
+                    div { class: "summary-row",
+                        span { "{tr(\"duration\")}" }
+                        strong { dir: "ltr", "{duration}" }
+                    }
+                    div { class: "summary-row",
+                        span { "{tr(\"sales_count\")}" }
+                        strong { dir: "ltr", "{summary.sales_count}" }
+                    }
+                    div { class: "summary-row",
+                        span { "{tr(\"sales_total\")}" }
+                        strong { dir: "ltr",
+                            "{crate::domain::money::format_minor(summary.sales_gross_minor)}"
+                        }
+                    }
                 }
                 div { class: "cash-box",
                     span { class: "muted small", "{tr(\"expected_cash\")}" }
-                    MoneyText { minor: summary.expected_cash_minor, symbol: symbol.clone() }
+                    MoneyText {
+                        minor: summary.expected_cash_minor,
+                        symbol: symbol.clone(),
+                    }
                     p { class: "muted small", "{tr(\"opening_float_hint\")}" }
                     button {
                         class: "btn btn-danger btn-block",
@@ -412,7 +464,10 @@ fn ShiftHistoryRow(summary: ShiftSummary, symbol: String) -> Element {
                 if let Some(ended) = shift.ended_at {
                     span { dir: "ltr", "{format_datetime(ended)}" }
                 } else {
-                    Badge { label: tr("shift_open").to_string(), tone: Some("success".to_string()) }
+                    Badge {
+                        label: tr("shift_open").to_string(),
+                        tone: Some("success".to_string()),
+                    }
                 }
             }
             td { dir: "ltr", "{summary.sales_count}" }
@@ -439,9 +494,15 @@ fn ShiftHistoryRow(summary: ShiftSummary, symbol: String) -> Element {
             }
             td {
                 if shift.is_open {
-                    Badge { label: tr("shift_open").to_string(), tone: Some("success".to_string()) }
+                    Badge {
+                        label: tr("shift_open").to_string(),
+                        tone: Some("success".to_string()),
+                    }
                 } else {
-                    Badge { label: tr("shift_closed").to_string(), tone: Some("neutral".to_string()) }
+                    Badge {
+                        label: tr("shift_closed").to_string(),
+                        tone: Some("neutral".to_string()),
+                    }
                 }
             }
         }

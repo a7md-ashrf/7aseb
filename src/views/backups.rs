@@ -169,7 +169,10 @@ pub fn BackupsPage() -> Element {
                     strong { dir: "ltr", "{dir.display()}" }
                 }
                 if settings_dir.trim().is_empty() {
-                    Badge { label: tr("warning").to_string(), tone: Some("warning".to_string()) }
+                    Badge {
+                        label: tr("warning").to_string(),
+                        tone: Some("warning".to_string()),
+                    }
                 }
                 p { class: "muted small", "{tr(\"backup_dir_warning\")}" }
             }
@@ -180,7 +183,9 @@ pub fn BackupsPage() -> Element {
                 title: tr("backups").to_string(),
                 subtitle: Some(format!("{} — {}", tr("backup_retention"), settings.backup_retention)),
                 match backups() {
-                    None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                    None => rsx! {
+                        Spinner { label: Some(tr("loading").to_string()) }
+                    },
                     Some(Err(failure)) => rsx! {
                         EmptyState {
                             title: tr(&failure.key).to_string(),
@@ -266,7 +271,11 @@ pub fn BackupsPage() -> Element {
                         r#type: "button",
                         disabled: *busy.read(),
                         onclick: move |_| confirm_restore(),
-                        if *busy.read() { "{tr(\"loading\")}" } else { "{tr(\"restore_backup\")}" }
+                        if *busy.read() {
+                            "{tr(\"loading\")}"
+                        } else {
+                            "{tr(\"restore_backup\")}"
+                        }
                     }
                 },
                 div { class: "callout danger",

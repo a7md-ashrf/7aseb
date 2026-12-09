@@ -18,8 +18,6 @@ pub fn StockAuthorizationPage() -> Element {
     let mut refresh = use_signal(|| 0u32);
 
     let mut cashier_id = use_signal(|| Option::<i64>::None);
-    let mut product_id = use_signal(|| Option::<i64>::None);
-    let mut max_quantity = use_signal(|| "5".to_string());
     let mut expiry_hours = use_signal(|| "24".to_string());
     let mut batch_count = use_signal(|| "1".to_string());
     let mut current_password = use_signal(String::new);
@@ -27,7 +25,7 @@ pub fn StockAuthorizationPage() -> Element {
     let mut generated = use_signal(Vec::<(String, String)>::new);
 
     let mut key_code = use_signal(String::new);
-    let mut quantity = use_signal(|| "1".to_string());
+    let mut stock_lines = use_signal(|| vec![(String::new(), "1".to_string())]);
     let mut reason = use_signal(String::new);
     let mut consume_error = use_signal(|| Option::<String>::None);
     let mut consume_ok = use_signal(|| Option::<String>::None);
@@ -62,7 +60,7 @@ pub fn StockAuthorizationPage() -> Element {
                     category_id: None,
                     only_active: true,
                     low_stock: false,
-                    limit: 500,
+                    limit: 0,
                     offset: 0,
                 },
             )
@@ -103,6 +101,7 @@ pub fn StockAuthorizationPage() -> Element {
         Some(Ok(items)) => items,
         _ => Vec::new(),
     };
+    let stock_line_values = stock_lines.read().clone();
 
     let mut generate = move || {
         let Some(actor) = state.actor() else {
@@ -110,14 +109,6 @@ pub fn StockAuthorizationPage() -> Element {
         };
         let Some(cashier) = *cashier_id.read() else {
             generation_error.set(Some(tr("required")));
-            return;
-        };
-        let Some(product) = *product_id.read() else {
-            generation_error.set(Some(tr("required")));
-            return;
-        };
-        let Ok(max) = max_quantity.read().trim().parse::<i64>() else {
-            generation_error.set(Some(tr("error.invalid_amount")));
             return;
         };
         let Ok(hours) = expiry_hours.read().trim().parse::<i64>() else {
@@ -137,8 +128,6 @@ pub fn StockAuthorizationPage() -> Element {
             services().hasher.as_ref(),
             &password,
             cashier,
-            product,
-            max,
             expires_at,
             count,
         ) {
@@ -161,10 +150,26 @@ pub fn StockAuthorizationPage() -> Element {
         let Some(actor) = state.actor() else {
             return;
         };
-        let Ok(amount) = quantity.read().trim().parse::<i64>() else {
-            consume_error.set(Some(tr("error.invalid_amount")));
+        let mut parsed = Vec::new();
+        for (product, quantity) in stock_lines.read().iter() {
+            let Some(product_id) = product.parse::<i64>().ok() else {
+                consume_error.set(Some(tr("select_product")));
+                return;
+            };
+            let Ok(quantity) = quantity.trim().parse::<i64>() else {
+                consume_error.set(Some(tr("error.invalid_amount")));
+                return;
+            };
+            if quantity <= 0 {
+                consume_error.set(Some(tr("error.quantity_positive")));
+                return;
+            }
+            parsed.push((product_id, quantity));
+        }
+        if parsed.is_empty() {
+            consume_error.set(Some(tr("select_product")));
             return;
-        };
+        }
         let code = key_code.read().clone();
         let reason_text = reason.read().clone();
         match stock_authorization::consume(
@@ -172,13 +177,19 @@ pub fn StockAuthorizationPage() -> Element {
             &services().db,
             services().hasher.as_ref(),
             &code,
-            amount,
             &reason_text,
+            &parsed,
         ) {
-            Ok(product) => {
-                consume_ok.set(Some(product.name));
+            Ok(result) => {
+                consume_ok.set(Some(format!(
+                    "{} {} / {} {}",
+                    result.lines.len(),
+                    tr("products_count"),
+                    result.total_quantity,
+                    tr("quantity")
+                )));
                 key_code.set(String::new());
-                quantity.set("1".to_string());
+                stock_lines.set(vec![(String::new(), "1".to_string())]);
                 reason.set(String::new());
                 consume_error.set(None);
                 refresh += 1;
@@ -194,47 +205,94 @@ pub fn StockAuthorizationPage() -> Element {
                 subtitle: Some(if is_admin { tr("stock_key_generate") } else { tr("stock_key_consume") }),
             }
 
-            SectionCard {
-                title: tr("stock_key_consume").to_string(),
-                div { class: "form-grid",
-                    label { class: "field span-2",
-                        span { "{tr(\"stock_key\")}" }
-                        input {
-                            r#type: "text",
-                            dir: "ltr",
-                            value: "{key_code}",
-                            oninput: move |event| key_code.set(event.value()),
+            if !is_admin {
+                SectionCard { title: tr("stock_key_consume").to_string(),
+                    div { class: "form-grid",
+                        label { class: "field span-2",
+                            span { "{tr(\"stock_key\")}" }
+                            input {
+                                r#type: "text",
+                                dir: "ltr",
+                                value: "{key_code}",
+                                oninput: move |event| key_code.set(event.value()),
+                            }
+                        }
+                        div { class: "span-2 stack",
+                            for (index, (product, qty)) in stock_line_values.iter().cloned().enumerate() {
+                                div { class: "row gap-sm", key: "{index}",
+                                    select {
+                                        class: "grow",
+                                        value: product,
+                                        onchange: move |event| {
+                                            let value = event.value();
+                                            stock_lines.with_mut(|lines| lines[index].0 = value);
+                                        },
+                                        option { value: "", "{tr(\"select_product\")}" }
+                                        for item in product_list.iter() {
+                                            option {
+                                                key: "{item.id}",
+                                                value: "{item.id}",
+                                                "{item.name} ({item.sku})"
+                                            }
+                                        }
+                                    }
+                                    input {
+                                        r#type: "number",
+                                        min: "1",
+                                        dir: "ltr",
+                                        style: "max-width: 120px",
+                                        value: "{qty}",
+                                        oninput: move |event| {
+                                            let value = event.value();
+                                            stock_lines.with_mut(|lines| lines[index].1 = value);
+                                        },
+                                    }
+                                    if stock_line_values.len() > 1 {
+                                        button {
+                                            class: "btn btn-ghost btn-sm",
+                                            r#type: "button",
+                                            onclick: move |_| {
+                                                stock_lines
+                                                    .with_mut(|lines| {
+                                                        lines.remove(index);
+                                                    });
+                                            },
+                                            "×"
+                                        }
+                                    }
+                                }
+                            }
+                            button {
+                                class: "btn btn-secondary btn-sm",
+                                r#type: "button",
+                                onclick: move |_| stock_lines.with_mut(|lines| lines.push((String::new(), "1".to_string()))),
+                                "{tr(\"add_line\")}"
+                            }
+                        }
+                        label { class: "field",
+                            span { "{tr(\"reason\")}" }
+                            input {
+                                r#type: "text",
+                                value: "{reason}",
+                                oninput: move |event| reason.set(event.value()),
+                            }
                         }
                     }
-                    label { class: "field",
-                        span { "{tr(\"quantity\")}" }
-                        input {
-                            r#type: "number",
-                            min: "1",
-                            dir: "ltr",
-                            value: "{quantity}",
-                            oninput: move |event| quantity.set(event.value()),
-                        }
+                    if let Some(name) = consume_ok.read().clone() {
+                        div { class: "callout success", "{name}" }
                     }
-                    label { class: "field",
-                        span { "{tr(\"reason\")}" }
-                        input {
-                            r#type: "text",
-                            value: "{reason}",
-                            oninput: move |event| reason.set(event.value()),
-                        }
+                    FieldError { message: consume_error.read().clone() }
+                    button {
+                        class: "btn btn-primary",
+                        r#type: "button",
+                        onclick: move |_| consume(),
+                        "{tr(\"save\")}"
                     }
                 }
-                if let Some(name) = consume_ok.read().clone() {
-                    div { class: "callout success", "{name}" }
-                }
-                FieldError { message: consume_error.read().clone() }
-                button { class: "btn btn-primary", r#type: "button", onclick: move |_| consume(), "{tr(\"save\")}" }
             }
 
             if is_admin {
-                SectionCard {
-                    title: tr("stock_key_generate").to_string(),
+                SectionCard { title: tr("stock_key_generate").to_string(),
                     div { class: "form-grid",
                         label { class: "field",
                             span { "{tr(\"cashier\")}" }
@@ -248,35 +306,42 @@ pub fn StockAuthorizationPage() -> Element {
                             }
                         }
                         label { class: "field",
-                            span { "{tr(\"product\")}" }
-                            select {
-                                value: (*product_id.read()).map(|id| id.to_string()).unwrap_or_default(),
-                                onchange: move |event| product_id.set(event.value().parse::<i64>().ok()),
-                                option { value: "", "—" }
-                                for product in product_list.iter() {
-                                    option { key: "{product.id}", value: "{product.id}", "{product.name} ({product.sku})" }
-                                }
+                            span { "{tr(\"expires_in_hours\")}" }
+                            input {
+                                r#type: "number",
+                                min: "1",
+                                dir: "ltr",
+                                value: "{expiry_hours}",
+                                oninput: move |event| expiry_hours.set(event.value()),
                             }
                         }
                         label { class: "field",
-                            span { "{tr(\"max_quantity\")}" }
-                            input { r#type: "number", min: "1", dir: "ltr", value: "{max_quantity}", oninput: move |event| max_quantity.set(event.value()) }
-                        }
-                        label { class: "field",
-                            span { "{tr(\"expires_in_hours\")}" }
-                            input { r#type: "number", min: "1", dir: "ltr", value: "{expiry_hours}", oninput: move |event| expiry_hours.set(event.value()) }
-                        }
-                        label { class: "field",
                             span { "{tr(\"count\")}" }
-                            input { r#type: "number", min: "1", max: "50", dir: "ltr", value: "{batch_count}", oninput: move |event| batch_count.set(event.value()) }
+                            input {
+                                r#type: "number",
+                                min: "1",
+                                max: "50",
+                                dir: "ltr",
+                                value: "{batch_count}",
+                                oninput: move |event| batch_count.set(event.value()),
+                            }
                         }
                         label { class: "field",
                             span { "{tr(\"current_password\")}" }
-                            input { r#type: "password", value: "{current_password}", oninput: move |event| current_password.set(event.value()) }
+                            input {
+                                r#type: "password",
+                                value: "{current_password}",
+                                oninput: move |event| current_password.set(event.value()),
+                            }
                         }
                     }
                     FieldError { message: generation_error.read().clone() }
-                    button { class: "btn btn-primary", r#type: "button", onclick: move |_| generate(), "{tr(\"stock_key_generate\")}" }
+                    button {
+                        class: "btn btn-primary",
+                        r#type: "button",
+                        onclick: move |_| generate(),
+                        "{tr(\"stock_key_generate\")}"
+                    }
                     if !generated.read().is_empty() {
                         div { class: "callout warning",
                             p { "{tr(\"stock_key_show_once\")}" }
@@ -287,30 +352,39 @@ pub fn StockAuthorizationPage() -> Element {
                     }
                 }
 
-                SectionCard {
-                    title: tr("stock_authorizations").to_string(),
+                SectionCard { title: tr("stock_authorizations").to_string(),
                     match keys() {
-                        None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
-                        Some(Err(error)) => rsx! { EmptyState { title: tr(&error.key).to_string(), icon: Some("alert-circle".to_string()) } },
-                        Some(Ok(items)) if items.is_empty() => rsx! { EmptyState { title: tr("no_data").to_string(), icon: Some("key-round".to_string()) } },
+                        None => rsx! {
+                            Spinner { label: Some(tr("loading").to_string()) }
+                        },
+                        Some(Err(error)) => rsx! {
+                            EmptyState { title: tr(&error.key).to_string(), icon: Some("alert-circle".to_string()) }
+                        },
+                        Some(Ok(items)) if items.is_empty() => rsx! {
+                            EmptyState { title: tr("no_data").to_string(), icon: Some("key-round".to_string()) }
+                        },
                         Some(Ok(items)) => rsx! {
                             div { class: "table-wrap",
                                 table { class: "data-table compact",
-                                    thead { tr {
-                                        th { "{tr(\"product\")}" }
-                                        th { "{tr(\"cashier\")}" }
-                                        th { "{tr(\"max_quantity\")}" }
-                                        th { "{tr(\"status\")}" }
-                                        th { "{tr(\"expires_at\")}" }
-                                        th { "" }
-                                    } }
+                                    thead {
+                                        tr {
+                                            th { "{tr(\"id\")}" }
+                                            th { "{tr(\"cashier\")}" }
+                                            th { "{tr(\"used\")}" }
+                                            th { "{tr(\"status\")}" }
+                                            th { "{tr(\"expires_at\")}" }
+                                            th { "" }
+                                        }
+                                    }
                                     tbody {
                                         for item in items {
                                             KeyRow {
                                                 key: "{item.id}",
                                                 item,
                                                 on_revoke: move |id| {
-                                                    let Some(actor) = state.actor() else { return; };
+                                                    let Some(actor) = state.actor() else {
+                                                        return;
+                                                    };
                                                     match stock_authorization::revoke(&actor, &services().db, id) {
                                                         Ok(()) => refresh += 1,
                                                         Err(failure) => generation_error.set(Some(tr(&failure.key))),
@@ -346,13 +420,17 @@ fn KeyRow(item: StockAuthorizationKey, on_revoke: EventHandler<i64>) -> Element 
     };
     rsx! {
         tr { key: "{key.id}",
-            td {
-                strong { "{key.product_name_snapshot}" }
-                div { class: "muted small", dir: "ltr", "{key.product_sku_snapshot}" }
-            }
+            td { dir: "ltr", "#{key.id}" }
             td { "{key.cashier_id}" }
-            td { dir: "ltr", "{key.max_quantity}" }
-            td { Badge { label: tr(status), tone: Some(tone.to_string()) } }
+            td {
+                div { dir: "ltr", "{key.used_lines} / {key.used_quantity}" }
+                if let Some(names) = &key.used_products {
+                    div { class: "muted small", "{names}" }
+                }
+            }
+            td {
+                Badge { label: tr(status), tone: Some(tone.to_string()) }
+            }
             td { dir: "ltr", "{format_datetime(key.expires_at)}" }
             td {
                 if status == "active" {

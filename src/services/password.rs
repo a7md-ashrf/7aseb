@@ -8,6 +8,10 @@ use rand::Rng;
 
 use crate::domain::errors::{err_detail, AppError, AppResult};
 
+/// Known text hashed with the configured pepper so a restored database can
+/// prove the supplied pepper is the right one without knowing a password.
+pub const PEPPER_VERIFIER_TEXT: &str = "7aseb-pepper-verifier-v1";
+
 const ARGON_MEMORY_KIB: u32 = 19_456;
 const ARGON_ITERATIONS: u32 = 2;
 const ARGON_PARALLELISM: u32 = 1;

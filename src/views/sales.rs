@@ -104,12 +104,7 @@ pub fn SalesPage() -> Element {
                 title: tr("sales_history").to_string(),
                 subtitle: Some(tr("sales_report").to_string()),
                 actions: rsx! {
-                    button {
-                        class: "btn btn-secondary",
-                        r#type: "button",
-                        onclick: move |_| apply(),
-                        "{tr(\"refresh\")}"
-                    }
+                    button { class: "btn btn-secondary", r#type: "button", onclick: move |_| apply(), "{tr(\"refresh\")}" }
                 },
             }
 
@@ -172,6 +167,7 @@ pub fn SalesPage() -> Element {
                             option { value: "", "{tr(\"all_payments\")}" }
                             option { value: "cash", "{tr(\"cash\")}" }
                             option { value: "card", "{tr(\"card\")}" }
+                            option { value: "credit", "{tr(\"credit\")}" }
                         }
                     }
                     label { class: "field",
@@ -189,7 +185,9 @@ pub fn SalesPage() -> Element {
                             },
                             option { value: "", "{tr(\"all_status\")}" }
                             option { value: "completed", "{tr(\"sale_status.completed\")}" }
-                            option { value: "partially_refunded", "{tr(\"sale_status.partially_refunded\")}" }
+                            option { value: "partially_refunded",
+                                "{tr(\"sale_status.partially_refunded\")}"
+                            }
                             option { value: "fully_refunded", "{tr(\"sale_status.fully_refunded\")}" }
                         }
                     }
@@ -211,7 +209,9 @@ pub fn SalesPage() -> Element {
             }
 
             match sales() {
-                None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                None => rsx! {
+                    Spinner { label: Some(tr("loading").to_string()) }
+                },
                 Some(Err(failure)) => rsx! {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
@@ -230,8 +230,7 @@ pub fn SalesPage() -> Element {
                         }
                     } else {
                         rsx! {
-                            SectionCard {
-                                title: format!("{} {}", items.len(), tr("results_count")),
+                            SectionCard { title: format!("{} {}", items.len(), tr("results_count")),
                                 div { class: "table-wrap",
                                     table { class: "data-table",
                                         thead {
@@ -256,8 +255,15 @@ pub fn SalesPage() -> Element {
                                                             td { "{sale.cashier_name}" }
                                                             td {
                                                                 Badge {
-                                                                    label: if sale.payment_method == PaymentMethod::Cash { tr("cash") } else { tr("card") },
-                                                                    tone: Some(if sale.payment_method == PaymentMethod::Cash { "success".to_string() } else { "info".to_string() }),
+                                                                    label: tr(sale.payment_method.label_key()),
+                                                                    tone: Some(
+                                                                        match sale.payment_method {
+                                                                            PaymentMethod::Cash => "success",
+                                                                            PaymentMethod::Card => "info",
+                                                                            PaymentMethod::Credit => "warning",
+                                                                        }
+                                                                            .to_string(),
+                                                                    ),
                                                                 }
                                                             }
                                                             td { dir: "ltr", "{crate::domain::money::format_minor(sale.total_minor)} {symbol}" }
@@ -323,7 +329,9 @@ pub fn SaleDetailPage(sale_id: i64) -> Element {
                 },
             }
             match sale() {
-                None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                None => rsx! {
+                    Spinner { label: Some(tr("loading").to_string()) }
+                },
                 Some(Err(failure)) => rsx! {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
@@ -332,10 +340,7 @@ pub fn SaleDetailPage(sale_id: i64) -> Element {
                     }
                 },
                 Some(Ok(detail)) => rsx! {
-                    SaleDetailView {
-                        detail: detail.clone(),
-                        symbol: symbol.clone(),
-                    }
+                    SaleDetailView { detail: detail.clone(), symbol: symbol.clone() }
                 },
             }
         }
@@ -364,13 +369,40 @@ fn SaleDetailView(detail: SaleDetail, symbol: String) -> Element {
                     }
                 },
                 div { class: "sale-facts",
-                    div { span { "{tr(\"date_time\")}" } strong { dir: "ltr", "{format_datetime(sale.created_at)}" } }
-                    div { span { "{tr(\"user\")}" } strong { "{sale.cashier_name}" } }
-                    div { span { "{tr(\"payment_method\")}" } strong { if sale.payment_method == PaymentMethod::Cash { "{tr(\"cash\")}" } else { "{tr(\"card\")}" } } }
-                    div { span { "{tr(\"subtotal\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(sale.gross_subtotal_minor())}" } }
-                    div { span { "{tr(\"discount\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(sale.discount_total_minor)}" } }
-                    div { span { "{tr(\"tax\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(sale.tax_total_minor)}" } }
-                    div { span { "{tr(\"total\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(sale.total_minor)} {symbol}" } }
+                    div {
+                        span { "{tr(\"date_time\")}" }
+                        strong { dir: "ltr", "{format_datetime(sale.created_at)}" }
+                    }
+                    div {
+                        span { "{tr(\"user\")}" }
+                        strong { "{sale.cashier_name}" }
+                    }
+                    div {
+                        span { "{tr(\"payment_method\")}" }
+                        strong { "{tr(sale.payment_method.label_key())}" }
+                    }
+                    div {
+                        span { "{tr(\"subtotal\")}" }
+                        strong { dir: "ltr",
+                            "{crate::domain::money::format_minor(sale.gross_subtotal_minor())}"
+                        }
+                    }
+                    div {
+                        span { "{tr(\"discount\")}" }
+                        strong { dir: "ltr",
+                            "{crate::domain::money::format_minor(sale.discount_total_minor)}"
+                        }
+                    }
+                    div {
+                        span { "{tr(\"tax\")}" }
+                        strong { dir: "ltr", "{crate::domain::money::format_minor(sale.tax_total_minor)}" }
+                    }
+                    div {
+                        span { "{tr(\"total\")}" }
+                        strong { dir: "ltr",
+                            "{crate::domain::money::format_minor(sale.total_minor)} {symbol}"
+                        }
+                    }
                     div {
                         span { "{tr(\"status\")}" }
                         Badge {
@@ -381,8 +413,7 @@ fn SaleDetailView(detail: SaleDetail, symbol: String) -> Element {
                 }
             }
 
-            SectionCard {
-                title: tr("return_items").to_string(),
+            SectionCard { title: tr("return_items").to_string(),
                 div { class: "table-wrap",
                     table { class: "data-table compact",
                         thead {
@@ -403,8 +434,12 @@ fn SaleDetailView(detail: SaleDetail, symbol: String) -> Element {
                                     }
                                     td { dir: "ltr", "{item.quantity}" }
                                     td { dir: "ltr", "{item.remaining_quantity()}" }
-                                    td { dir: "ltr", "{crate::domain::money::format_minor(item.refunded_amount_minor)}" }
-                                    td { dir: "ltr", "{crate::domain::money::format_minor(item.final_amount_minor)}" }
+                                    td { dir: "ltr",
+                                        "{crate::domain::money::format_minor(item.refunded_amount_minor)}"
+                                    }
+                                    td { dir: "ltr",
+                                        "{crate::domain::money::format_minor(item.final_amount_minor)}"
+                                    }
                                 }
                             }
                         }
@@ -413,8 +448,7 @@ fn SaleDetailView(detail: SaleDetail, symbol: String) -> Element {
             }
         }
 
-        SectionCard {
-            title: tr("receipt_preview").to_string(),
+        SectionCard { title: tr("receipt_preview").to_string(),
             div { class: "receipt-preview-wrap",
                 ReceiptView { data: ReceiptData::Sale(detail), print_area: true }
             }

@@ -84,11 +84,18 @@ pub fn insert_item(
     sale_item_id: i64,
     quantity: i64,
     refund_amount_minor: i64,
+    disposition: crate::domain::returns::ReturnDisposition,
 ) -> AppResult<()> {
     conn.execute(
-        "INSERT INTO return_items(return_id, sale_item_id, quantity, refund_amount_minor)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![return_id, sale_item_id, quantity, refund_amount_minor],
+        "INSERT INTO return_items(return_id, sale_item_id, quantity, refund_amount_minor, disposition)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            return_id,
+            sale_item_id,
+            quantity,
+            refund_amount_minor,
+            disposition.as_str()
+        ],
     )
     .map_err(AppError::from)?;
     Ok(())
@@ -105,7 +112,7 @@ pub fn items(conn: &Connection, return_id: i64) -> AppResult<Vec<ReturnItem>> {
     let mut stmt = conn
         .prepare(
             "SELECT ri.id, ri.return_id, ri.sale_item_id, si.original_product_id, si.name_snapshot,
-                    ri.quantity, ri.refund_amount_minor
+                    ri.quantity, ri.refund_amount_minor, ri.disposition
              FROM return_items ri JOIN sale_items si ON si.id = ri.sale_item_id
              WHERE ri.return_id = ?1 ORDER BY ri.id",
         )
@@ -120,6 +127,19 @@ pub fn items(conn: &Connection, return_id: i64) -> AppResult<Vec<ReturnItem>> {
                 product_name: row.get(4)?,
                 quantity: row.get(5)?,
                 refund_amount_minor: row.get(6)?,
+                disposition: {
+                    let value: String = row.get(7)?;
+                    crate::domain::returns::ReturnDisposition::parse(&value).ok_or_else(|| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            7,
+                            rusqlite::types::Type::Text,
+                            Box::new(std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                "invalid return disposition",
+                            )),
+                        )
+                    })?
+                },
             })
         })
         .map_err(AppError::from)?;
@@ -227,11 +247,11 @@ pub fn list(conn: &Connection, filter: &ReturnFilter) -> AppResult<Vec<Return>> 
             args.len()
         ));
     }
-    args.push(filter.limit.clamp(1, 2000).into());
-    sql.push_str(&format!(
-        " ORDER BY r.created_at DESC, r.id DESC LIMIT ?{}",
-        args.len()
-    ));
+    sql.push_str(" ORDER BY r.created_at DESC, r.id DESC");
+    if filter.limit > 0 {
+        args.push(filter.limit.clamp(1, 2000).into());
+        sql.push_str(&format!(" LIMIT ?{}", args.len()));
+    }
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
     let rows = stmt
         .query_map(rusqlite::params_from_iter(args.iter()), map_return)

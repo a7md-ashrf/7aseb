@@ -49,6 +49,10 @@ pub enum Route {
         Sales {},
         #[route("/sales/:id")]
         SaleDetailPage { id: i64 },
+        #[route("/customers")]
+        CustomersPage {},
+        #[route("/customers/:id")]
+        CustomerDetailPage { id: i64 },
         #[route("/debts")]
         DebtsPage {},
         #[route("/debts/:id")]
@@ -71,131 +75,197 @@ pub enum Route {
 
 #[component]
 fn Setup() -> Element {
-    rsx! { views::auth::SetupForm {} }
+    rsx! {
+        views::auth::SetupForm {}
+    }
 }
 
 #[component]
 fn Login() -> Element {
-    rsx! { views::auth::LoginForm {} }
+    rsx! {
+        views::auth::LoginForm {}
+    }
 }
 
 #[component]
 fn Forgot() -> Element {
-    rsx! { views::auth::ForgotForm {} }
+    rsx! {
+        views::auth::ForgotForm {}
+    }
 }
 
 #[component]
 fn ChangePassword() -> Element {
-    rsx! { views::auth::ChangePasswordForm {} }
+    rsx! {
+        views::auth::ChangePasswordForm {}
+    }
 }
 
 #[component]
 fn Sell() -> Element {
-    rsx! { views::sell::SellPage {} }
+    rsx! {
+        views::sell::SellPage {}
+    }
 }
 
 #[component]
 fn Returns() -> Element {
-    rsx! { views::returns::ReturnsPage {} }
+    rsx! {
+        views::returns::ReturnsPage {}
+    }
 }
 
 #[component]
 fn ShiftPage() -> Element {
-    rsx! { views::shift::ShiftPage {} }
+    rsx! {
+        views::shift::ShiftPage {}
+    }
 }
 
 #[component]
 fn Account() -> Element {
-    rsx! { views::account::AccountPage {} }
+    rsx! {
+        views::account::AccountPage {}
+    }
 }
 
 #[component]
 fn Dashboard() -> Element {
-    rsx! { views::dashboard::DashboardPage {} }
+    rsx! {
+        views::dashboard::DashboardPage {}
+    }
 }
 
 #[component]
 fn Products() -> Element {
-    rsx! { views::products::ProductsPage {} }
+    rsx! {
+        views::products::ProductsPage {}
+    }
 }
 
 #[component]
 fn ProductNew() -> Element {
-    rsx! { views::products::ProductFormPage { product_id: None } }
+    rsx! {
+        views::products::ProductFormPage { product_id: None }
+    }
 }
 
 #[component]
 fn ProductEdit(id: i64) -> Element {
-    rsx! { views::products::ProductFormPage { product_id: Some(id) } }
+    rsx! {
+        views::products::ProductFormPage { product_id: Some(id) }
+    }
 }
 
 #[component]
 fn Categories() -> Element {
-    rsx! { views::categories::CategoriesPage {} }
+    rsx! {
+        views::categories::CategoriesPage {}
+    }
 }
 
 #[component]
 fn Inventory() -> Element {
-    rsx! { views::inventory::InventoryPage {} }
+    rsx! {
+        views::inventory::InventoryPage {}
+    }
 }
 
 #[component]
 fn StockAuthorizationPage() -> Element {
-    rsx! { views::stock_authorization::StockAuthorizationPage {} }
+    rsx! {
+        views::stock_authorization::StockAuthorizationPage {}
+    }
 }
 
 #[component]
 fn Sales() -> Element {
-    rsx! { views::sales::SalesPage {} }
+    rsx! {
+        views::sales::SalesPage {}
+    }
 }
 
 #[component]
 fn SaleDetailPage(id: i64) -> Element {
-    rsx! { views::sales::SaleDetailPage { sale_id: id } }
+    rsx! {
+        views::sales::SaleDetailPage { sale_id: id }
+    }
+}
+
+#[component]
+fn CustomersPage() -> Element {
+    rsx! {
+        views::customers::CustomersPage {}
+    }
+}
+
+#[component]
+fn CustomerDetailPage(id: i64) -> Element {
+    rsx! {
+        views::customers::CustomerDetailPage { customer_id: id }
+    }
 }
 
 #[component]
 fn DebtsPage() -> Element {
-    rsx! { views::debts::DebtsPage {} }
+    rsx! {
+        views::debts::DebtsPage {}
+    }
 }
 
 #[component]
 fn DebtDetailPage(id: i64) -> Element {
-    rsx! { views::debts::DebtDetailPage { debt_id: id } }
+    rsx! {
+        views::debts::DebtDetailPage { debt_id: id }
+    }
 }
 
 #[component]
 fn Users() -> Element {
-    rsx! { views::users::UsersPage {} }
+    rsx! {
+        views::users::UsersPage {}
+    }
 }
 
 #[component]
 fn SettingsPage() -> Element {
-    rsx! { views::settings::SettingsPage {} }
+    rsx! {
+        views::settings::SettingsPage {}
+    }
 }
 
 #[component]
 fn AuditPage() -> Element {
-    rsx! { views::audit::AuditPage {} }
+    rsx! {
+        views::audit::AuditPage {}
+    }
 }
 
 #[component]
 fn ReportsPage() -> Element {
-    rsx! { views::reports::ReportsPage {} }
+    rsx! {
+        views::reports::ReportsPage {}
+    }
 }
 
 #[component]
 fn BackupsPage() -> Element {
-    rsx! { views::backups::BackupsPage {} }
+    rsx! {
+        views::backups::BackupsPage {}
+    }
 }
 
 #[component]
 fn DiagnosticsPage() -> Element {
-    rsx! { views::diagnostics::DiagnosticsPage {} }
+    rsx! {
+        views::diagnostics::DiagnosticsPage {}
+    }
 }
 
 #[component]
 fn NotFound(segments: Vec<String>) -> Element {
     let _ = segments;
-    rsx! { views::shell::NotFoundPage {} }
+    rsx! {
+        views::shell::NotFoundPage {}
+    }
 }

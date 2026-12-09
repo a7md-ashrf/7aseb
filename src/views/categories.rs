@@ -20,6 +20,9 @@ pub fn CategoriesPage() -> Element {
     let mut rename_target = use_signal(|| Option::<Category>::None);
     let mut rename_value = use_signal(String::new);
     let mut toggle_target = use_signal(|| Option::<Category>::None);
+    let mut delete_target = use_signal(|| Option::<Category>::None);
+    let mut delete_password = use_signal(String::new);
+    let mut delete_error = use_signal(|| Option::<String>::None);
     let mut error = use_signal(|| Option::<String>::None);
     let mut modal_error = use_signal(|| Option::<String>::None);
     let mut busy = use_signal(|| false);
@@ -110,8 +113,37 @@ pub fn CategoriesPage() -> Element {
         }
     };
 
+    let mut delete_category = move || {
+        let Some(actor) = state.actor() else {
+            return;
+        };
+        let Some(target) = delete_target.read().clone() else {
+            return;
+        };
+        let password = delete_password.read().clone();
+        match catalog::delete_category(
+            &actor,
+            &services().db,
+            services().hasher.as_ref(),
+            &password,
+            target.id,
+            "Deleted by administrator",
+        ) {
+            Ok(_) => {
+                delete_target.set(None);
+                delete_password.set(String::new());
+                delete_error.set(None);
+                state.ok("category_deleted");
+                refresh += 1;
+                categories.restart();
+            }
+            Err(failure) => delete_error.set(Some(tr(&failure.key).to_string())),
+        }
+    };
+
     let rename_target_value = rename_target.read().clone();
     let toggle_target_value = toggle_target.read().clone();
+    let delete_target_value = delete_target.read().clone();
     let header_actions = if is_admin {
         rsx! {
             button {
@@ -139,7 +171,9 @@ pub fn CategoriesPage() -> Element {
             FieldError { message: error.read().clone() }
 
             match categories() {
-                None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                None => rsx! {
+                    Spinner { label: Some(tr("loading").to_string()) }
+                },
                 Some(Err(failure)) => rsx! {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
@@ -164,7 +198,9 @@ pub fn CategoriesPage() -> Element {
                                         let rename_item = category.clone();
                                         let toggle_item = category.clone();
                                         rsx! {
-                                            div { key: "{category.id}", class: if category.is_active { "category-card" } else { "category-card inactive" },
+                                            div {
+                                                key: "{category.id}",
+                                                class: if category.is_active { "category-card" } else { "category-card inactive" },
                                                 div { class: "category-card-head",
                                                     span { class: "category-bubble", "{category.name.chars().next().unwrap_or('7')}" }
                                                     div { class: "grow",
@@ -172,9 +208,15 @@ pub fn CategoriesPage() -> Element {
                                                         div { class: "muted small", "{category.product_count} {tr(\"products_in_category\")}" }
                                                     }
                                                     if category.is_active {
-                                                        Badge { label: tr("active").to_string(), tone: Some("success".to_string()) }
+                                                        Badge {
+                                                            label: tr("active").to_string(),
+                                                            tone: Some("success".to_string()),
+                                                        }
                                                     } else {
-                                                        Badge { label: tr("inactive").to_string(), tone: Some("neutral".to_string()) }
+                                                        Badge {
+                                                            label: tr("inactive").to_string(),
+                                                            tone: Some("neutral".to_string()),
+                                                        }
                                                     }
                                                 }
                                                 if is_admin {
@@ -194,7 +236,24 @@ pub fn CategoriesPage() -> Element {
                                                             class: if toggle_item.is_active { "btn btn-ghost btn-sm danger-text" } else { "btn btn-ghost btn-sm" },
                                                             r#type: "button",
                                                             onclick: move |_| toggle_target.set(Some(toggle_item.clone())),
-                                                            if toggle_item.is_active { "{tr(\"deactivate\")}" } else { "{tr(\"activate\")}" }
+                                                            if toggle_item.is_active {
+                                                                "{tr(\"deactivate\")}"
+                                                            } else {
+                                                                "{tr(\"activate\")}"
+                                                            }
+                                                        }
+                                                        button {
+                                                            class: "btn btn-ghost btn-sm danger-text",
+                                                            r#type: "button",
+                                                            onclick: {
+                                                                let target = category.clone();
+                                                                move |_| {
+                                                                    delete_password.set(String::new());
+                                                                    delete_error.set(None);
+                                                                    delete_target.set(Some(target.clone()));
+                                                                }
+                                                            },
+                                                            "{tr(\"delete\")}"
                                                         }
                                                     }
                                                 }
@@ -258,10 +317,7 @@ pub fn CategoriesPage() -> Element {
                         onclick: move |_| rename_target.set(None),
                         "{tr(\"cancel\")}"
                     }
-                    button {
-                        class: "btn btn-primary",
-                        r#type: "button",
-                        onclick: move |_| rename(),
+                    button { class: "btn btn-primary", r#type: "button", onclick: move |_| rename(),
                         "{tr(\"save_changes\")}"
                     }
                 },
@@ -293,6 +349,45 @@ pub fn CategoriesPage() -> Element {
                         danger: target.is_active,
                         on_confirm: move |_| toggle_active(),
                         on_cancel: move |_| toggle_target.set(None),
+                    }
+                }
+            }
+        }
+
+        if let Some(target) = delete_target_value {
+            Modal {
+                title: tr("delete_category").to_string(),
+                on_close: move |_| delete_target.set(None),
+                div { class: "stack",
+                    div { class: "callout danger",
+                        p { "{tr(\"delete_category_warning\")}" }
+                        p {
+                            strong { "{target.total_product_count}" }
+                            " {tr(\"products_in_category\")}"
+                        }
+                    }
+                    label { class: "field",
+                        span { "{tr(\"current_password\")}" }
+                        input {
+                            r#type: "password",
+                            value: "{delete_password}",
+                            oninput: move |event| delete_password.set(event.value()),
+                        }
+                    }
+                    FieldError { message: delete_error.read().clone() }
+                    div { class: "row end gap-sm",
+                        button {
+                            class: "btn btn-secondary",
+                            r#type: "button",
+                            onclick: move |_| delete_target.set(None),
+                            "{tr(\"cancel\")}"
+                        }
+                        button {
+                            class: "btn btn-danger",
+                            r#type: "button",
+                            onclick: move |_| delete_category(),
+                            "{tr(\"delete\")}"
+                        }
                     }
                 }
             }

@@ -352,6 +352,7 @@ pub fn change_credentials(
     }
 
     let now = now_ms();
+    let mut changed = false;
     db.txn(|tx| {
         let actor = crate::domain::user::Actor::new(user_id, None);
         let existing = users::verify_actor(tx, &actor)?;
@@ -370,6 +371,7 @@ pub fn change_credentials(
                     return Err(AppError::new("error.username_taken"));
                 }
                 users::update_username(tx, user_id, username, now)?;
+                changed = true;
                 // Throttle scopes are keyed by username: clear old and new scopes.
                 users::reset_all_throttles(tx, user_id, &existing.username)?;
                 users::reset_all_throttles(tx, user_id, username)?;
@@ -397,6 +399,7 @@ pub fn change_credentials(
             let old = existing.display_name.clone();
             if display_name != &old {
                 users::update_display_name(tx, user_id, display_name, now)?;
+                changed = true;
                 audit::log(
                     tx,
                     Some(user_id),
@@ -418,6 +421,7 @@ pub fn change_credentials(
                 }
             }
             users::update_password(tx, user_id, hash, false, now)?;
+            changed = true;
             audit::auth_event(
                 tx,
                 Some(user_id),
@@ -436,6 +440,9 @@ pub fn change_credentials(
                 None,
                 now,
             )?;
+        }
+        if !changed {
+            return Err(AppError::new("error.no_changes"));
         }
         Ok(users::find_by_id(tx, user_id)?.expect("user exists"))
     })

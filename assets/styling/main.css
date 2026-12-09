@@ -830,6 +830,21 @@ textarea::placeholder {
   border-top: 1px solid var(--border);
 }
 
+/* Standalone primary/secondary actions that follow form content need the
+   same breathing room as actions placed inside a modal footer. */
+.form-grid + .btn,
+.field-error + .btn,
+.callout + .btn,
+.hint + .btn {
+  margin-top: 14px;
+}
+
+@media screen {
+  .payment-print-card .receipt-print-area {
+    width: 100%;
+  }
+}
+
 .form-actions.sticky {
   position: sticky;
   bottom: 0;
@@ -1307,6 +1322,18 @@ textarea::placeholder {
   padding: 11px 13px;
   border-bottom: 1px solid #eef1fa;
   vertical-align: middle;
+}
+
+/* `dir="ltr"` is used for numbers, codes, and dates. It must not also flip
+   their alignment away from the header: keep alignment tied to page direction. */
+[dir="rtl"] table td[dir="ltr"],
+[dir="rtl"] table th[dir="ltr"] {
+  text-align: right;
+}
+
+[dir="ltr"] table td[dir="ltr"],
+[dir="ltr"] table th[dir="ltr"] {
+  text-align: left;
 }
 
 .data-table tbody tr:last-child td {

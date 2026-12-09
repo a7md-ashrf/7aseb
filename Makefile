@@ -6,7 +6,7 @@ help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-10s %s\n", $$1, $$2}'
 
 install: ## Install the Dioxus CLI
-	cargo install dioxus-cli --locked
+	cargo install dioxus-cli --version 0.7.10 --locked
 
 desktop: ## Run the desktop app with hot reload
 	dx serve --platform desktop
@@ -47,6 +47,7 @@ db-reset reset_database resetdb: reset-db
 reset-db: ## Fully reset the local database (delete DB file and sidecars)
 	@set -euo pipefail; \
 	expand_home() { case "$$1" in \~) printf '%s\n' "$$HOME" ;; \~/*) printf '%s/%s\n' "$$HOME" "$$(printf '%s' "$$1" | sed 's|^~/||')" ;; *) printf '%s\n' "$$1" ;; esac; }; \
+	if [ -f .env ]; then echo "note: reset targets do not load .env; export overrides explicitly." >&2; fi; \
 	if pgrep -xi haseb >/dev/null 2>&1 || pgrep -xi 7aseb >/dev/null 2>&1; then \
 	  echo "7aseb is running; stop it before resetting the database." >&2; exit 1; \
 	fi; \
@@ -72,6 +73,7 @@ reset-backup reset_backups reset_backup resetbackups backups-reset: reset-backup
 reset-backups: ## Remove backup files, safety copies, pre-migration backups, and restore markers
 	@set -euo pipefail; \
 	expand_home() { case "$$1" in \~) printf '%s\n' "$$HOME" ;; \~/*) printf '%s/%s\n' "$$HOME" "$$(printf '%s' "$$1" | sed 's|^~/||')" ;; *) printf '%s\n' "$$1" ;; esac; }; \
+	if [ -f .env ]; then echo "note: reset targets do not load .env; export overrides explicitly." >&2; fi; \
 	if pgrep -xi haseb >/dev/null 2>&1 || pgrep -xi 7aseb >/dev/null 2>&1; then \
 	  echo "7aseb is running; stop it before resetting backups." >&2; exit 1; \
 	fi; \
@@ -85,17 +87,18 @@ reset-backups: ## Remove backup files, safety copies, pre-migration backups, and
 	fi; \
 	DATA_DIR="$$(expand_home "$$DATA_DIR")"; \
 	if [ -n "$${HASEB_DB_PATH:-}" ]; then DB_PATH="$$(expand_home "$${HASEB_DB_PATH}")"; else DB_PATH="$$DATA_DIR/haseb.sqlite3"; fi; \
-	DIRS="$$DATA_DIR/backups"; \
-	if [ -f "$$DB_PATH" ] && command -v python3 >/dev/null 2>&1; then \
-	  CUSTOM="$$(python3 -c 'import sqlite3,sys; con=sqlite3.connect(sys.argv[1]); r=con.execute("SELECT value FROM settings WHERE key=?",("backup_dir",)).fetchone(); print((r[0] if r and r[0] else ""))' "$$DB_PATH" 2>/dev/null || true)"; \
-	  if [ -n "$$CUSTOM" ]; then DIRS="$$DIRS $$(expand_home "$$CUSTOM")"; fi; \
-	fi; \
-	for dir in $$DIRS; do \
-	  if [ -d "$$dir" ]; then \
+	clean_backups_dir() { \
+	  dir="$$1"; \
+	  if [ -n "$$dir" ] && [ -d "$$dir" ]; then \
 	    find "$$dir" -maxdepth 1 -type f \( -name 'haseb-*.sqlite3' -o -name 'safety-*.sqlite3' -o -name 'pre-migration-*.sqlite3' -o -name 'pending-restore-*.json' -o -name '*.sqlite3-wal' -o -name '*.sqlite3-shm' -o -name '*.sqlite3-journal' \) -delete; \
 	    echo "cleaned $$dir"; \
 	  fi; \
-	done; \
+	}; \
+	clean_backups_dir "$$DATA_DIR/backups"; \
+	if [ -f "$$DB_PATH" ] && command -v python3 >/dev/null 2>&1; then \
+	  CUSTOM="$$(python3 -c 'import sqlite3,sys; con=sqlite3.connect(sys.argv[1]); r=con.execute("SELECT value FROM settings WHERE key=?",("backup_dir",)).fetchone(); print((r[0] if r and r[0] else ""))' "$$DB_PATH" 2>/dev/null || true)"; \
+	  if [ -n "$$CUSTOM" ]; then clean_backups_dir "$$(expand_home "$$CUSTOM")"; fi; \
+	fi; \
 	rm -f -- "$$DATA_DIR"/pending-restore-*.json; \
 	echo "Backups reset."
 

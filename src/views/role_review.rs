@@ -50,8 +50,7 @@ pub fn RoleReviewPage() -> Element {
                 title: tr("role_review_title"),
                 subtitle: Some(tr("role_review_confirm")),
             }
-            SectionCard {
-                title: tr("role_review_title"),
+            SectionCard { title: tr("role_review_title"),
                 for (index, user) in initial.iter().enumerate() {
                     div { class: "form-grid", key: "{user.id}",
                         div {

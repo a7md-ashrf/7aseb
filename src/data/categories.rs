@@ -5,7 +5,8 @@ use crate::domain::product::Category;
 use crate::domain::text::normalize_search;
 
 const COLUMNS: &str = "c.id, c.name, c.normalized_name, c.is_active,
-    (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id AND p.is_active = 1)";
+    (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id AND p.is_active = 1),
+    (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id)";
 
 fn map_category(row: &rusqlite::Row<'_>) -> rusqlite::Result<Category> {
     Ok(Category {
@@ -14,6 +15,7 @@ fn map_category(row: &rusqlite::Row<'_>) -> rusqlite::Result<Category> {
         normalized_name: row.get(2)?,
         is_active: row.get::<_, i64>(3)? == 1,
         product_count: row.get(4)?,
+        total_product_count: row.get(5)?,
     })
 }
 
@@ -80,6 +82,16 @@ pub fn set_active(conn: &Connection, id: i64, active: bool, now: i64) -> AppResu
         params![if active { 1 } else { 0 }, now, id],
     )
     .map_err(AppError::from)?;
+    Ok(())
+}
+
+pub fn delete(conn: &Connection, id: i64) -> AppResult<()> {
+    let changed = conn
+        .execute("DELETE FROM categories WHERE id = ?1", [id])
+        .map_err(AppError::from)?;
+    if changed != 1 {
+        return Err(AppError::new("error.category_missing"));
+    }
     Ok(())
 }
 

@@ -245,10 +245,7 @@ pub fn UsersPage() -> Element {
                 Some(Ok(items)) => {
                     if items.is_empty() {
                         rsx! {
-                            EmptyState {
-                                title: tr("no_data").to_string(),
-                                icon: Some("users".to_string()),
-                            }
+                            EmptyState { title: tr("no_data").to_string(), icon: Some("users".to_string()) }
                         }
                     } else {
                         rsx! {

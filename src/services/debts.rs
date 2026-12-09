@@ -23,6 +23,81 @@ pub fn debtor_users(actor: &Actor, db: &Db) -> AppResult<Vec<(i64, String)>> {
     users::list_active_names(&conn)
 }
 
+pub fn create_customer(
+    actor: &Actor,
+    db: &Db,
+    name: &str,
+    note: Option<&str>,
+) -> AppResult<DebtCustomer> {
+    let now = now_ms();
+    db.txn(|tx| {
+        crate::data::users::verify_actor(tx, actor)?;
+        let id = debts::create_customer(tx, None, name, note, actor.user_id, now)?;
+        debts::find_customer(tx, id)?.ok_or_else(|| AppError::new("error.customer_missing"))
+    })
+}
+
+pub fn customers_with_balance(
+    actor: &Actor,
+    db: &Db,
+    query: &str,
+) -> AppResult<Vec<(DebtCustomer, i64)>> {
+    crate::services::users::require_active_user(db, actor)?;
+    let conn = db.lock()?;
+    debts::list_customers_with_balance(&conn, query)
+}
+
+pub fn customer_statement(
+    actor: &Actor,
+    db: &Db,
+    customer_id: i64,
+) -> AppResult<(
+    DebtCustomer,
+    Vec<DebtSummary>,
+    Vec<crate::domain::debt::DebtLedgerEntry>,
+)> {
+    crate::services::users::require_active_user(db, actor)?;
+    let conn = db.lock()?;
+    debts::customer_statement(&conn, customer_id)
+}
+
+pub fn rename_customer(actor: &Actor, db: &Db, customer_id: i64, name: &str) -> AppResult<()> {
+    let now = now_ms();
+    db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
+        debts::rename_customer(tx, customer_id, name)?;
+        audit::log(
+            tx,
+            Some(actor.user_id),
+            "debt_customer_renamed",
+            "debt_customer",
+            Some(&customer_id.to_string()),
+            Some(serde_json::json!({"name": name})),
+            actor.shift_id,
+            now,
+        )
+    })
+}
+
+pub fn merge_customers(actor: &Actor, db: &Db, source_id: i64, target_id: i64) -> AppResult<usize> {
+    let now = now_ms();
+    db.txn(|tx| {
+        crate::services::users::require_admin(tx, actor)?;
+        let moved = debts::merge_customers(tx, source_id, target_id)?;
+        audit::log(
+            tx,
+            Some(actor.user_id),
+            "debt_customers_merged",
+            "debt_customer",
+            Some(&source_id.to_string()),
+            Some(serde_json::json!({"target_id": target_id, "debts_moved": moved})),
+            actor.shift_id,
+            now,
+        )?;
+        Ok(moved)
+    })
+}
+
 pub fn list(actor: &Actor, db: &Db, filter: &DebtFilter) -> AppResult<Vec<DebtSummary>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
@@ -33,6 +108,20 @@ pub fn detail(actor: &Actor, db: &Db, debt_id: i64) -> AppResult<DebtDetail> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
     debts::detail(&conn, debt_id)?.ok_or_else(|| AppError::new("error.debt_missing"))
+}
+
+fn resolve_customer(tx: &Transaction<'_>, customer_id: i64) -> AppResult<DebtCustomer> {
+    let mut customer = debts::find_customer(tx, customer_id)?
+        .ok_or_else(|| AppError::new("error.customer_missing"))?;
+    let mut seen = std::collections::HashSet::new();
+    while let Some(target) = customer.merged_into_id {
+        if !seen.insert(customer.id) {
+            return Err(AppError::new("error.customer_merge_invalid"));
+        }
+        customer = debts::find_customer(tx, target)?
+            .ok_or_else(|| AppError::new("error.customer_missing"))?;
+    }
+    Ok(customer)
 }
 
 fn customer_for_credit(
@@ -51,12 +140,11 @@ fn customer_for_credit(
         return Err(AppError::new("error.debt_invalid"));
     }
     if let Some(customer_id) = credit.customer_id {
-        return debts::find_customer(tx, customer_id)?
-            .ok_or_else(|| AppError::new("error.customer_missing"));
+        return resolve_customer(tx, customer_id);
     }
     if let Some(user_id) = credit.system_user_id {
         if let Some(customer) = debts::find_customer_for_user(tx, user_id)? {
-            return Ok(customer);
+            return resolve_customer(tx, customer.id);
         }
         let user =
             users::find_by_id(tx, user_id)?.ok_or_else(|| AppError::new("error.user_missing"))?;

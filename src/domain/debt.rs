@@ -45,6 +45,7 @@ pub struct DebtCustomer {
     pub name: String,
     pub normalized_name: String,
     pub note: Option<String>,
+    pub merged_into_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

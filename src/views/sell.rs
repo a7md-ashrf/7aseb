@@ -103,6 +103,8 @@ pub fn SellPage() -> Element {
     let mut credit_deposit = use_signal(String::new);
     let mut credit_deposit_method = use_signal(|| PaymentMethod::Cash);
     let mut credit_cash_received = use_signal(String::new);
+    let mut credit_due = use_signal(String::new);
+    let mut credit_note = use_signal(String::new);
     let mut credit_operation =
         use_signal(|| format!("credit-{}", crate::platform::clock::now_ms()));
     let credit_customers = use_resource(move || async move {
@@ -164,6 +166,10 @@ pub fn SellPage() -> Element {
     let cart_quantity = cart.total_quantity();
     let cart_is_empty = cart.lines.is_empty();
     let held_count = state.held_sales.read().len();
+    let credit_deposit_preview = crate::domain::money::parse_amount(&credit_deposit.read())
+        .map(|amount| amount.minor())
+        .unwrap_or(0);
+    let credit_remaining_preview = priced.total_minor.saturating_sub(credit_deposit_preview);
 
     let mut add_selected = move || {
         // Barcode scanners type and send Enter within milliseconds, faster
@@ -185,6 +191,7 @@ pub fn SellPage() -> Element {
         let product = items[index].clone();
         // AUD-10: keyboard cannot land on / add an out-of-stock card.
         if product.is_out_of_stock() {
+            state.fail("error.insufficient_stock");
             return;
         }
         match add_to_cart(&mut state, &product, 1) {
@@ -277,6 +284,8 @@ pub fn SellPage() -> Element {
         credit_deposit.set(String::new());
         credit_deposit_method.set(PaymentMethod::Cash);
         credit_cash_received.set(String::new());
+        credit_due.set(String::new());
+        credit_note.set(String::new());
         payment_error.set(None);
         notices.set(Vec::new());
         show_payment.set(true);
@@ -360,8 +369,29 @@ pub fn SellPage() -> Element {
                         deposit_amount_minor: deposit,
                         deposit_method,
                         cash_received_minor: deposit_cash,
-                        due_at: None,
-                        note: None,
+                        due_at: {
+                            let value = credit_due.read().trim().to_string();
+                            if value.is_empty() {
+                                None
+                            } else {
+                                match crate::platform::clock::parse_date_end(&value) {
+                                    Ok(ts) => Some(ts),
+                                    Err(_) => {
+                                        payment_error
+                                            .set(Some(tr("error.invalid_date").to_string()));
+                                        return;
+                                    }
+                                }
+                            }
+                        },
+                        note: {
+                            let value = credit_note.read().trim().to_string();
+                            if value.is_empty() {
+                                None
+                            } else {
+                                Some(value)
+                            }
+                        },
                         client_operation_id: credit_operation.read().clone(),
                     })
                 } else {
@@ -431,12 +461,18 @@ pub fn SellPage() -> Element {
                 match event.key() {
                     Key::F2 => {
                         event.prevent_default();
-                        focus_search();
+                        if !any_modal_open {
+                            focus_search();
+                        }
                     }
                     Key::F4 => {
                         event.prevent_default();
                         if !any_modal_open && !state.cart.read().lines.is_empty() {
-                            let total = quote(&state.cart.read(), state.settings.read().tax_config()).total_minor;
+                            let total = quote(
+                                    &state.cart.read(),
+                                    state.settings.read().tax_config(),
+                                )
+                                .total_minor;
                             notices.set(Vec::new());
                             show_payment.set(true);
                             cash_received.set(crate::domain::money::format_minor(total));
@@ -456,126 +492,149 @@ pub fn SellPage() -> Element {
                         }
                     }
                     Key::Escape => {
-                        if *show_payment.read() { show_payment.set(false); }
-                        if *show_held.read() { show_held.set(false); }
-                        if *show_clear.read() { show_clear.set(false); }
-                        if receipt.read().is_some() { receipt.set(None); focus_search(); }
+                        if *show_payment.read() {
+                            show_payment.set(false);
+                        }
+                        if *show_held.read() {
+                            show_held.set(false);
+                        }
+                        if *show_clear.read() {
+                            show_clear.set(false);
+                        }
+                        if receipt.read().is_some() {
+                            receipt.set(None);
+                            focus_search();
+                        }
                     }
                     _ => {}
                 }
             },
             div { class: "sell-layout",
-            div { class: "sell-main",
-                div { class: "sell-search-row",
-                    div { class: "search-box",
-                        span { class: "search-icon", Icon { name: "search", size: 20 } }
-                        input {
-                            id: "sell-search",
-                            "data-testid": "sell-search",
-                            r#type: "text",
-                            class: "search-input",
-                            placeholder: "{tr(\"search_placeholder\")}",
-                            value: "{query}",
-                            autofocus: true,
-                            autocomplete: "off",
-                            oninput: move |event| {
-                                query.set(event.value());
-                                selected.set(0);
-                            },
-                            onkeydown: on_search_key,
+                div { class: "sell-main",
+                    div { class: "sell-search-row",
+                        div { class: "search-box",
+                            span { class: "search-icon",
+                                Icon { name: "search", size: 20 }
+                            }
+                            input {
+                                id: "sell-search",
+                                "data-testid": "sell-search",
+                                r#type: "text",
+                                class: "search-input",
+                                placeholder: "{tr(\"search_placeholder\")}",
+                                value: "{query}",
+                                autofocus: true,
+                                autocomplete: "off",
+                                oninput: move |event| {
+                                    query.set(event.value());
+                                    selected.set(0);
+                                },
+                                onkeydown: on_search_key,
+                            }
+                            span { class: "search-kbd", "F2" }
                         }
-                        span { class: "search-kbd", "F2" }
-                    }
-                    button {
-                        class: "btn btn-secondary",
-                        r#type: "button",
-                        disabled: held_count == 0,
-                        onclick: move |_| show_held.set(true),
-                        "{tr(\"held_sales\")}"
-                        if held_count > 0 {
-                            span { class: "count-pill", dir: "ltr", "{held_count}" }
-                        }
-                    }
-                }
-
-                div { class: "category-chips",
-                    button {
-                        class: if category.read().is_none() { "chip active" } else { "chip" },
-                        r#type: "button",
-                        onclick: move |_| toggle_category(None),
-                        "{tr(\"all\")}"
-                    }
-                    if let Some(Ok(list)) = categories() {
-                        for item in list {
-                            button {
-                                key: "{item.id}",
-                                class: if *category.read() == Some(item.id) { "chip active" } else { "chip" },
-                                r#type: "button",
-                                onclick: move |_| toggle_category(Some(item.id)),
-                                "{item.name}"
-                                span { class: "chip-count", dir: "ltr", "{item.product_count}" }
+                        button {
+                            class: "btn btn-secondary",
+                            r#type: "button",
+                            disabled: held_count == 0,
+                            onclick: move |_| show_held.set(true),
+                            "{tr(\"held_sales\")}"
+                            if held_count > 0 {
+                                span { class: "count-pill", dir: "ltr", "{held_count}" }
                             }
                         }
                     }
-                }
 
-                match results() {
-                    None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
-                    Some(Err(error)) => rsx! {
-                        EmptyState {
-                            title: tr(&error.key).to_string(),
-                            hint: error.detail.clone(),
-                            icon: Some("alert-circle".to_string()),
+                    div { class: "category-chips",
+                        button {
+                            class: if category.read().is_none() { "chip active" } else { "chip" },
+                            r#type: "button",
+                            onclick: move |_| toggle_category(None),
+                            "{tr(\"all\")}"
                         }
-                    },
-                    Some(Ok(items)) => {
-                        if items.is_empty() {
-                            rsx! {
-                                EmptyState {
-                                    title: tr("no_products_found").to_string(),
-                                    hint: Some(tr("search_hint").to_string()),
-                                    icon: Some("search".to_string()),
+                        if let Some(Ok(list)) = categories() {
+                            for item in list {
+                                button {
+                                    key: "{item.id}",
+                                    class: if *category.read() == Some(item.id) { "chip active" } else { "chip" },
+                                    r#type: "button",
+                                    onclick: move |_| toggle_category(Some(item.id)),
+                                    "{item.name}"
+                                    span { class: "chip-count", dir: "ltr", "{item.product_count}" }
                                 }
                             }
-                        } else {
-                            rsx! {
-                                div { class: "product-grid",
-                                    for (index, product) in items.iter().enumerate() {
-                                        {
-                                            let product = product.clone();
-                                            let disabled = product.is_out_of_stock();
-                                            let selected_card = index == *selected.read();
-                                            let image = product.image_data_url.clone();
-                                            rsx! {
-                                                button {
-                                                    key: "{product.id}",
-                                                    r#type: "button",
-                                                    class: if disabled { "product-card disabled" } else if selected_card { "product-card selected" } else { "product-card" },
-                                                    disabled,
-                                                    onclick: move |_| add_product(product.clone()),
-                                                    div { class: "product-thumb",
-                                                        if let Some(image) = image {
-                                                            img { src: "{image}", alt: "{product.name}" }
-                                                        } else {
-                                                            img { src: LOGO, alt: "{product.name}", class: "product-placeholder-logo" }
+                        }
+                    }
+
+                    match results() {
+                        None => rsx! {
+                            Spinner { label: Some(tr("loading").to_string()) }
+                        },
+                        Some(Err(error)) => rsx! {
+                            EmptyState {
+                                title: tr(&error.key).to_string(),
+                                hint: error.detail.clone(),
+                                icon: Some("alert-circle".to_string()),
+                            }
+                        },
+                        Some(Ok(items)) => {
+                            if items.is_empty() {
+                                rsx! {
+                                    EmptyState {
+                                        title: tr("no_products_found").to_string(),
+                                        hint: Some(tr("search_hint").to_string()),
+                                        icon: Some("search".to_string()),
+                                    }
+                                }
+                            } else {
+                                rsx! {
+                                    div { class: "product-grid",
+                                        for (index, product) in items.iter().enumerate() {
+                                            {
+                                                let product = product.clone();
+                                                let disabled = product.is_out_of_stock();
+                                                let selected_card = index == *selected.read();
+                                                let image = product.image_data_url.clone();
+                                                rsx! {
+                                                    button {
+                                                        key: "{product.id}",
+                                                        r#type: "button",
+                                                        class: if disabled { "product-card disabled" } else if selected_card { "product-card selected" } else { "product-card" },
+                                                        disabled,
+                                                        onclick: move |_| add_product(product.clone()),
+                                                        div { class: "product-thumb",
+                                                            if let Some(image) = image {
+                                                                img { src: "{image}", alt: "{product.name}" }
+                                                            } else {
+                                                                img {
+                                                                    src: LOGO,
+                                                                    alt: "{product.name}",
+                                                                    class: "product-placeholder-logo",
+                                                                }
+                                                            }
+                                                            if product.is_out_of_stock() {
+                                                                span { class: "stock-badge out", "{tr(\"out_of_stock\")}" }
+                                                            } else if product.is_low_stock() {
+                                                                span { class: "stock-badge low", "{tr(\"low_stock\")}" }
+                                                            } else {
+                                                                span { class: "stock-badge", dir: "ltr", "{product.stock_qty}" }
+                                                            }
                                                         }
-                                                        if product.is_out_of_stock() {
-                                                            span { class: "stock-badge out", "{tr(\"out_of_stock\")}" }
-                                                        } else if product.is_low_stock() {
-                                                            span { class: "stock-badge low", "{tr(\"low_stock\")}" }
-                                                        } else {
-                                                            span { class: "stock-badge", dir: "ltr", "{product.stock_qty}" }
-                                                        }
-                                                    }
-                                                    div { class: "product-card-body",
-                                                        strong { class: "product-name", "{product.name}" }
-                                                        span { class: "product-category muted small",
-                                                            {product.category_name.clone().unwrap_or_default()}
-                                                        }
-                                                        div { class: "product-card-foot",
-                                                            MoneyText { minor: product.effective_price_minor(), symbol: symbol.clone() }
-                                                            if product.discount_price_minor.is_some() {
-                                                                span { class: "old-price", dir: "ltr", "{crate::domain::money::format_minor(product.price_minor)}" }
+                                                        div { class: "product-card-body",
+                                                            strong { class: "product-name", "{product.name}" }
+                                                            span { class: "product-category muted small",
+                                                                {product.category_name.clone().unwrap_or_default()}
+                                                            }
+                                                            div { class: "product-card-foot",
+                                                                MoneyText {
+                                                                    minor: product.effective_price_minor(),
+                                                                    symbol: symbol.clone(),
+                                                                }
+                                                                if product.discount_price_minor.is_some() {
+                                                                    span { class: "old-price", dir: "ltr",
+                                                                        "{crate::domain::money::format_minor(product.price_minor)}"
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -588,311 +647,415 @@ pub fn SellPage() -> Element {
                         }
                     }
                 }
-            }
 
-            aside { class: "cart-panel",
-                div { class: "cart-head",
-                    div {
-                        h2 { "{tr(\"nav.sell\")}" }
-                        span { class: "muted small", "{cart_quantity} {tr(\"quantity\")}" }
-                    }
-                    div { class: "row gap-xs",
-                        button {
-                            class: "icon-btn",
-                            r#type: "button",
-                            title: "{tr(\"hold_sale\")}",
-                            disabled: cart_is_empty,
-                            onclick: move |_| {
-                                let current = state.cart.read().clone();
-                                if current.lines.is_empty() { return; }
-                                state.held_sales.with_mut(|held| held.push(current));
-                                state.cart.set(Cart::default());
-                                state.ok("hold_sale");
-                                focus_search();
-                            },
-                            Icon { name: "pause", size: 16 }
+                aside { class: "cart-panel",
+                    div { class: "cart-head",
+                        div {
+                            h2 { "{tr(\"nav.sell\")}" }
+                            span { class: "muted small", "{cart_quantity} {tr(\"quantity\")}" }
                         }
-                        button {
-                            class: "icon-btn danger",
-                            r#type: "button",
-                            title: "{tr(\"clear_cart\")}",
-                            disabled: cart_is_empty,
-                            onclick: move |_| show_clear.set(true),
-                            Icon { name: "trash-2", size: 16 }
-                        }
-                    }
-                }
-
-                if cart_is_empty {
-                    EmptyState {
-                        title: tr("cart_empty").to_string(),
-                        hint: Some(tr("cart_empty_hint").to_string()),
-                        icon: Some("shopping-cart".to_string()),
-                    }
-                } else {
-                    div { class: "cart-lines",
-                        for line in cart.lines.iter() {
-                            CartRow {
-                                key: "{line.product_id}",
-                                line: line.clone(),
-                                symbol: symbol.clone(),
-                                on_change: move |(id, qty)| change_quantity(id, qty),
-                            }
-                        }
-                    }
-                }
-
-                div { class: "cart-summary",
-                    div { class: "summary-row",
-                        span { "{tr(\"subtotal\")}" }
-                        MoneyText { minor: priced.gross_subtotal_minor(), symbol: symbol.clone() }
-                    }
-                    if priced.discount_total_minor > 0 {
-                        div { class: "summary-row muted",
-                            span { "{tr(\"discount\")}" }
-                            MoneyText { minor: -priced.discount_total_minor, symbol: symbol.clone() }
-                        }
-                    }
-                    if settings.tax_enabled && priced.tax_total_minor > 0 {
-                        div { class: "summary-row muted",
-                            span { "{tr(\"tax\")}" }
-                            MoneyText { minor: priced.tax_total_minor, symbol: symbol.clone() }
-                        }
-                    }
-                    div { class: "summary-row total",
-                        span { "{tr(\"total\")}" }
-                        MoneyText { minor: priced.total_minor, symbol: symbol.clone() }
-                    }
-                    button {
-                        class: "btn btn-primary btn-block btn-xl",
-                        r#type: "button",
-                        "data-testid": "pay-btn",
-                        disabled: cart_is_empty,
-                        onclick: move |_| open_payment(),
-                        "{tr(\"pay\")}"
-                        span { class: "kbd-hint", "F4" }
-                    }
-                }
-            }
-        }
-
-        if *show_payment.read() {
-            Modal {
-                title: tr("payment").to_string(),
-                on_close: move |_| show_payment.set(false),
-                footer: rsx! {
-                    button {
-                        class: "btn btn-ghost",
-                        r#type: "button",
-                        onclick: move |_| show_payment.set(false),
-                        "{tr(\"cancel\")}"
-                    }
-                    button {
-                        class: "btn btn-primary btn-lg",
-                        r#type: "button",
-                        disabled: *processing.read(),
-                        onclick: move |_| confirm_payment(),
-                        if *processing.read() { "{tr(\"loading\")}" } else { "{tr(\"complete\")}" }
-                    }
-                },
-                div { class: "payment-body",
-                    div { class: "payment-total",
-                        span { "{tr(\"total\")}" }
-                        MoneyText { minor: priced.total_minor, symbol: symbol.clone() }
-                    }
-                    div { class: "segmented",
-                        button {
-                            class: if *payment_method.read() == PaymentMethod::Cash { "active" } else { "" },
-                            r#type: "button",
-                            onclick: move |_| payment_method.set(PaymentMethod::Cash),
-                            "{tr(\"cash\")}"
-                        }
-                        button {
-                            class: if *payment_method.read() == PaymentMethod::Card { "active" } else { "" },
-                            r#type: "button",
-                            onclick: move |_| payment_method.set(PaymentMethod::Card),
-                            "{tr(\"card\")}"
-                        }
-                        button {
-                            class: if *payment_method.read() == PaymentMethod::Credit { "active" } else { "" },
-                            r#type: "button",
-                            onclick: move |_| payment_method.set(PaymentMethod::Credit),
-                            "{tr(\"credit\")}"
-                        }
-                    }
-                    if *payment_method.read() == PaymentMethod::Cash {
-                        label { class: "field",
-                            span { "{tr(\"cash_received\")}" }
-                            input {
-                                r#type: "text",
-                                inputmode: "decimal",
-                                dir: "ltr",
-                                class: "amount-input",
-                                value: "{cash_received}",
-                                oninput: move |event| cash_received.set(event.value()),
-                            }
-                        }
-                        div { class: "quick-cash",
+                        div { class: "row gap-xs",
                             button {
-                                class: "btn btn-secondary btn-sm",
+                                class: "icon-btn",
                                 r#type: "button",
-                                onclick: move |_| cash_received.set(crate::domain::money::format_minor(priced.total_minor)),
-                                "{tr(\"amount\")}: {crate::domain::money::format_minor(priced.total_minor)}"
+                                title: "{tr(\"hold_sale\")}",
+                                disabled: cart_is_empty,
+                                onclick: move |_| {
+                                    let current = state.cart.read().clone();
+                                    if current.lines.is_empty() {
+                                        return;
+                                    }
+                                    state.held_sales.with_mut(|held| held.push(current));
+                                    state.cart.set(Cart::default());
+                                    state.ok("hold_sale");
+                                    focus_search();
+                                },
+                                Icon { name: "pause", size: 16 }
                             }
-                            for denomination in [5000i64, 10000, 20000, 50000, 100000] {
+                            button {
+                                class: "icon-btn danger",
+                                r#type: "button",
+                                title: "{tr(\"clear_cart\")}",
+                                disabled: cart_is_empty,
+                                onclick: move |_| show_clear.set(true),
+                                Icon { name: "trash-2", size: 16 }
+                            }
+                        }
+                    }
+
+                    if cart_is_empty {
+                        EmptyState {
+                            title: tr("cart_empty").to_string(),
+                            hint: Some(tr("cart_empty_hint").to_string()),
+                            icon: Some("shopping-cart".to_string()),
+                        }
+                    } else {
+                        div { class: "cart-lines",
+                            for line in cart.lines.iter() {
+                                CartRow {
+                                    key: "{line.product_id}",
+                                    line: line.clone(),
+                                    symbol: symbol.clone(),
+                                    on_change: move |(id, qty)| change_quantity(id, qty),
+                                }
+                            }
+                        }
+                    }
+
+                    div { class: "cart-summary",
+                        div { class: "summary-row",
+                            span { "{tr(\"subtotal\")}" }
+                            MoneyText {
+                                minor: priced.gross_subtotal_minor(),
+                                symbol: symbol.clone(),
+                            }
+                        }
+                        if priced.discount_total_minor > 0 {
+                            div { class: "summary-row muted",
+                                span { "{tr(\"discount\")}" }
+                                MoneyText {
+                                    minor: -priced.discount_total_minor,
+                                    symbol: symbol.clone(),
+                                }
+                            }
+                        }
+                        if settings.tax_enabled && priced.tax_total_minor > 0 {
+                            div { class: "summary-row muted",
+                                span { "{tr(\"tax\")}" }
+                                MoneyText {
+                                    minor: priced.tax_total_minor,
+                                    symbol: symbol.clone(),
+                                }
+                            }
+                        }
+                        div { class: "summary-row total",
+                            span { "{tr(\"total\")}" }
+                            MoneyText {
+                                minor: priced.total_minor,
+                                symbol: symbol.clone(),
+                            }
+                        }
+                        button {
+                            class: "btn btn-primary btn-block btn-xl",
+                            r#type: "button",
+                            "data-testid": "pay-btn",
+                            disabled: cart_is_empty,
+                            onclick: move |_| open_payment(),
+                            "{tr(\"pay\")}"
+                            span { class: "kbd-hint", "F4" }
+                        }
+                    }
+                }
+            }
+
+            if *show_payment.read() {
+                Modal {
+                    title: tr("payment").to_string(),
+                    on_close: move |_| show_payment.set(false),
+                    footer: rsx! {
+                        button {
+                            class: "btn btn-ghost",
+                            r#type: "button",
+                            onclick: move |_| show_payment.set(false),
+                            "{tr(\"cancel\")}"
+                        }
+                        button {
+                            class: "btn btn-primary btn-lg",
+                            r#type: "button",
+                            disabled: *processing.read(),
+                            onclick: move |_| confirm_payment(),
+                            if *processing.read() {
+                                "{tr(\"loading\")}"
+                            } else {
+                                "{tr(\"complete\")}"
+                            }
+                        }
+                    },
+                    div { class: "payment-body",
+                        div { class: "payment-total",
+                            span { "{tr(\"total\")}" }
+                            MoneyText {
+                                minor: priced.total_minor,
+                                symbol: symbol.clone(),
+                            }
+                        }
+                        div { class: "segmented",
+                            button {
+                                class: if *payment_method.read() == PaymentMethod::Cash { "active" } else { "" },
+                                r#type: "button",
+                                onclick: move |_| payment_method.set(PaymentMethod::Cash),
+                                "{tr(\"cash\")}"
+                            }
+                            button {
+                                class: if *payment_method.read() == PaymentMethod::Card { "active" } else { "" },
+                                r#type: "button",
+                                onclick: move |_| payment_method.set(PaymentMethod::Card),
+                                "{tr(\"card\")}"
+                            }
+                            button {
+                                class: if *payment_method.read() == PaymentMethod::Credit { "active" } else { "" },
+                                r#type: "button",
+                                onclick: move |_| payment_method.set(PaymentMethod::Credit),
+                                "{tr(\"credit\")}"
+                            }
+                        }
+                        if *payment_method.read() == PaymentMethod::Cash {
+                            label { class: "field",
+                                span { "{tr(\"cash_received\")}" }
+                                input {
+                                    r#type: "text",
+                                    inputmode: "numeric",
+                                    dir: "ltr",
+                                    class: "amount-input",
+                                    value: "{cash_received}",
+                                    oninput: move |event| cash_received.set(event.value()),
+                                }
+                            }
+                            div { class: "quick-cash",
                                 button {
-                                    key: "{denomination}",
                                     class: "btn btn-secondary btn-sm",
                                     r#type: "button",
-                                    onclick: move |_| cash_received.set(crate::domain::money::format_minor(denomination)),
-                                    "{crate::domain::money::format_minor(denomination)}"
+                                    onclick: move |_| cash_received.set(crate::domain::money::format_minor(priced.total_minor)),
+                                    "{tr(\"amount\")}: {crate::domain::money::format_minor(priced.total_minor)}"
                                 }
-                            }
-                        }
-                        {
-                            let received = crate::domain::money::parse_amount(&cash_received.read())
-                                .map(|amount| amount.minor())
-                                .unwrap_or(0);
-                            let change = checkout::change_for(priced.total_minor, received);
-                            rsx! {
-                                div { class: "change-row",
-                                    span { "{tr(\"change_due\")}" }
-                                    MoneyText { minor: change.minor(), symbol: symbol.clone() }
-                                }
-                            }
-                        }
-                    } else if *payment_method.read() == PaymentMethod::Card {
-                        p { class: "muted small", "{tr(\"card_terminal_note\")}" }
-                    } else {
-                        div { class: "form-grid",
-                            label { class: "field",
-                                span { "{tr(\"customer\")}" }
-                                select {
-                                    value: (*credit_customer_id.read()).map(|id| id.to_string()).unwrap_or_default(),
-                                    onchange: move |event| credit_customer_id.set(event.value().parse::<i64>().ok()),
-                                    option { value: "", "—" }
-                                    if let Some(Ok(items)) = credit_customers() {
-                                        for customer in items {
-                                            option { key: "{customer.id}", value: "{customer.id}", "{customer.name}" }
-                                        }
-                                    }
-                                }
-                            }
-                            label { class: "field",
-                                span { "{tr(\"system_user\")}" }
-                                select {
-                                    value: (*credit_user_id.read()).map(|id| id.to_string()).unwrap_or_default(),
-                                    onchange: move |event| credit_user_id.set(event.value().parse::<i64>().ok()),
-                                    option { value: "", "—" }
-                                    if let Some(Ok(items)) = debtor_users() {
-                                        for (id, name) in items {
-                                            option { key: "{id}", value: "{id}", "{name}" }
-                                        }
-                                    }
-                                }
-                            }
-                            label { class: "field",
-                                span { "{tr(\"new_customer_name\")}" }
-                                input {
-                                    r#type: "text",
-                                    value: "{credit_customer_name}",
-                                    oninput: move |event| credit_customer_name.set(event.value()),
-                                }
-                            }
-                            label { class: "field",
-                                span { "{tr(\"deposit\")}" }
-                                input {
-                                    r#type: "text",
-                                    inputmode: "decimal",
-                                    dir: "ltr",
-                                    value: "{credit_deposit}",
-                                    oninput: move |event| credit_deposit.set(event.value()),
-                                }
-                            }
-                            label { class: "field",
-                                span { "{tr(\"payment_method\")}" }
-                                select {
-                                    value: credit_deposit_method.read().as_str(),
-                                    onchange: move |event| credit_deposit_method.set(PaymentMethod::parse(&event.value()).unwrap_or(PaymentMethod::Cash)),
-                                    option { value: "cash", "{tr(\"cash\")}" }
-                                    option { value: "card", "{tr(\"card\")}" }
-                                }
-                            }
-                            if *credit_deposit_method.read() == PaymentMethod::Cash {
-                                label { class: "field",
-                                    span { "{tr(\"cash_received\")}" }
-                                    input {
-                                        r#type: "text",
-                                        inputmode: "decimal",
-                                        dir: "ltr",
-                                        value: "{credit_cash_received}",
-                                        oninput: move |event| credit_cash_received.set(event.value()),
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if !notices.read().is_empty() {
-                        div { class: "callout warning",
-                            strong { "{tr(\"cart_changed\")}" }
-                            ul {
-                                for notice in notices.read().iter() {
-                                    li { "{notice}" }
-                                }
-                            }
-                        }
-                    }
-                    FieldError { message: payment_error.read().clone() }
-                }
-            }
-        }
-
-        if *show_held.read() {
-            Modal {
-                title: tr("held_sales").to_string(),
-                on_close: move |_| show_held.set(false),
-                div { class: "stack",
-                    p { class: "warning-note", "{tr(\"held_warning\")}" }
-                    if state.held_sales.read().is_empty() {
-                        EmptyState {
-                            title: tr("hold_empty").to_string(),
-                            icon: Some("pause".to_string()),
-                        }
-                    } else {
-                        for (index, held) in state.held_sales.read().iter().cloned().enumerate() {
-                            div { key: "{index}", class: "held-row",
-                                div {
-                                    strong { "#{index + 1}" }
-                                    span { class: "muted small", "{held.total_quantity()} {tr(\"quantity\")}" }
-                                }
-                                div { class: "row gap-sm",
-                                    span { class: "held-total", dir: "ltr",
-                                        "{crate::domain::money::format_minor(quote(&held, settings.tax_config()).total_minor)}"
-                                    }
+                                for denomination in [5000i64, 10000, 20000, 50000, 100000] {
                                     button {
+                                        key: "{denomination}",
                                         class: "btn btn-secondary btn-sm",
                                         r#type: "button",
-                                        onclick: move |_| {
-                                            let current = state.cart.read().clone();
-                                            state.held_sales.with_mut(|list| {
-                                                list.remove(index);
-                                                if !current.lines.is_empty() {
-                                                    list.push(current.clone());
-                                                }
-                                            });
-                                            state.cart.set(held.clone());
-                                            show_held.set(false);
-                                            focus_search();
-                                        },
-                                        "{tr(\"resume\")}"
+                                        onclick: move |_| cash_received.set(crate::domain::money::format_minor(denomination)),
+                                        "{crate::domain::money::format_minor(denomination)}"
                                     }
-                                    button {
-                                        class: "icon-btn danger",
-                                        r#type: "button",
-                                        onclick: move |_| {
-                                            state.held_sales.with_mut(|list| { list.remove(index); });
+                                }
+                            }
+                            {
+                                let received = crate::domain::money::parse_amount(&cash_received.read())
+                                    .map(|amount| amount.minor())
+                                    .unwrap_or(0);
+                                let change = checkout::change_for(priced.total_minor, received);
+                                rsx! {
+                                    div { class: "change-row",
+                                        span { "{tr(\"change_due\")}" }
+                                        MoneyText { minor: change.minor(), symbol: symbol.clone() }
+                                    }
+                                }
+                            }
+                        } else if *payment_method.read() == PaymentMethod::Card {
+                            p { class: "muted small", "{tr(\"card_terminal_note\")}" }
+                        } else {
+                            div { class: "form-grid",
+                                label { class: "field",
+                                    span { "{tr(\"customer\")}" }
+                                    select {
+                                        value: (*credit_customer_id.read()).map(|id| id.to_string()).unwrap_or_default(),
+                                        onchange: move |event| {
+                                            let value = event.value();
+                                            credit_customer_id.set(value.parse::<i64>().ok());
+                                            if !value.is_empty() {
+                                                credit_user_id.set(None);
+                                                credit_customer_name.set(String::new());
+                                            }
                                         },
-                                        Icon { name: "trash-2", size: 16 }
+                                        option { value: "", "—" }
+                                        if let Some(Ok(items)) = credit_customers() {
+                                            for customer in items {
+                                                option {
+                                                    key: "{customer.id}",
+                                                    value: "{customer.id}",
+                                                    "{customer.name}"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                label { class: "field",
+                                    span { "{tr(\"system_user\")}" }
+                                    select {
+                                        value: (*credit_user_id.read()).map(|id| id.to_string()).unwrap_or_default(),
+                                        onchange: move |event| {
+                                            let value = event.value();
+                                            credit_user_id.set(value.parse::<i64>().ok());
+                                            if !value.is_empty() {
+                                                credit_customer_id.set(None);
+                                                credit_customer_name.set(String::new());
+                                            }
+                                        },
+                                        option { value: "", "—" }
+                                        if let Some(Ok(items)) = debtor_users() {
+                                            for (id, name) in items {
+                                                option {
+                                                    key: "{id}",
+                                                    value: "{id}",
+                                                    "{name}"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                label { class: "field",
+                                    span { "{tr(\"new_customer_name\")}" }
+                                    input {
+                                        r#type: "text",
+                                        value: "{credit_customer_name}",
+                                        oninput: move |event| {
+                                            let value = event.value();
+                                            if !value.trim().is_empty() {
+                                                credit_customer_id.set(None);
+                                                credit_user_id.set(None);
+                                            }
+                                            credit_customer_name.set(value);
+                                        },
+                                    }
+                                }
+                                label { class: "field",
+                                    span { "{tr(\"deposit\")}" }
+                                    input {
+                                        r#type: "text",
+                                        inputmode: "numeric",
+                                        dir: "ltr",
+                                        value: "{credit_deposit}",
+                                        oninput: move |event| {
+                                            let value = event.value();
+                                            credit_cash_received.set(value.clone());
+                                            credit_deposit.set(value);
+                                        },
+                                    }
+                                }
+                                if credit_deposit_preview > 0 {
+                                    label { class: "field",
+                                        span { "{tr(\"payment_method\")}" }
+                                        select {
+                                            value: credit_deposit_method.read().as_str(),
+                                            onchange: move |event| {
+                                                credit_deposit_method
+                                                    .set(PaymentMethod::parse(&event.value()).unwrap_or(PaymentMethod::Cash))
+                                            },
+                                            option { value: "cash", "{tr(\"cash\")}" }
+                                            option { value: "card", "{tr(\"card\")}" }
+                                        }
+                                    }
+                                    if *credit_deposit_method.read() == PaymentMethod::Cash {
+                                        label { class: "field",
+                                            span { "{tr(\"cash_received\")}" }
+                                            input {
+                                                r#type: "text",
+                                                inputmode: "numeric",
+                                                dir: "ltr",
+                                                value: "{credit_cash_received}",
+                                                oninput: move |event| credit_cash_received.set(event.value()),
+                                            }
+                                        }
+                                    }
+                                }
+                                label { class: "field",
+                                    span { "{tr(\"due_date\")}" }
+                                    input {
+                                        r#type: "date",
+                                        dir: "ltr",
+                                        value: "{credit_due}",
+                                        oninput: move |event| credit_due.set(event.value()),
+                                    }
+                                }
+                                label { class: "field span-2",
+                                    span { "{tr(\"note\")}" }
+                                    input {
+                                        r#type: "text",
+                                        value: "{credit_note}",
+                                        oninput: move |event| credit_note.set(event.value()),
+                                    }
+                                }
+                                div { class: "callout",
+                                    div { class: "summary-row",
+                                        span { "{tr(\"total\")}" }
+                                        strong { dir: "ltr",
+                                            "{crate::domain::money::format_minor(priced.total_minor)}"
+                                        }
+                                    }
+                                    div { class: "summary-row",
+                                        span { "{tr(\"deposit\")}" }
+                                        strong { dir: "ltr",
+                                            "{crate::domain::money::format_minor(credit_deposit_preview)}"
+                                        }
+                                    }
+                                    div { class: "summary-row",
+                                        span { "{tr(\"initial_outstanding\")}" }
+                                        strong { dir: "ltr",
+                                            "{crate::domain::money::format_minor(credit_remaining_preview)}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !notices.read().is_empty() {
+                            div { class: "callout warning",
+                                strong { "{tr(\"cart_changed\")}" }
+                                ul {
+                                    for notice in notices.read().iter() {
+                                        li { "{notice}" }
+                                    }
+                                }
+                            }
+                        }
+                        FieldError { message: payment_error.read().clone() }
+                    }
+                }
+            }
+
+            if *show_held.read() {
+                Modal {
+                    title: tr("held_sales").to_string(),
+                    on_close: move |_| show_held.set(false),
+                    div { class: "stack",
+                        p { class: "warning-note", "{tr(\"held_warning\")}" }
+                        if state.held_sales.read().is_empty() {
+                            EmptyState {
+                                title: tr("hold_empty").to_string(),
+                                icon: Some("pause".to_string()),
+                            }
+                        } else {
+                            for (index, held) in state.held_sales.read().iter().cloned().enumerate() {
+                                div { key: "{index}", class: "held-row",
+                                    div {
+                                        strong { "#{index + 1}" }
+                                        span { class: "muted small",
+                                            "{held.total_quantity()} {tr(\"quantity\")}"
+                                        }
+                                    }
+                                    div { class: "row gap-sm",
+                                        span { class: "held-total", dir: "ltr",
+                                            "{crate::domain::money::format_minor(quote(&held, settings.tax_config()).total_minor)}"
+                                        }
+                                        button {
+                                            class: "btn btn-secondary btn-sm",
+                                            r#type: "button",
+                                            onclick: move |_| {
+                                                let current = state.cart.read().clone();
+                                                state
+                                                    .held_sales
+                                                    .with_mut(|list| {
+                                                        list.remove(index);
+                                                        if !current.lines.is_empty() {
+                                                            list.push(current.clone());
+                                                        }
+                                                    });
+                                                state.cart.set(held.clone());
+                                                show_held.set(false);
+                                                focus_search();
+                                            },
+                                            "{tr(\"resume\")}"
+                                        }
+                                        button {
+                                            class: "icon-btn danger",
+                                            r#type: "button",
+                                            onclick: move |_| {
+                                                state
+                                                    .held_sales
+                                                    .with_mut(|list| {
+                                                        list.remove(index);
+                                                    });
+                                            },
+                                            Icon { name: "trash-2", size: 16 }
+                                        }
                                     }
                                 }
                             }
@@ -900,33 +1063,32 @@ pub fn SellPage() -> Element {
                     }
                 }
             }
-        }
 
-        if *show_clear.read() {
-            ConfirmDialog {
-                title: tr("clear_cart").to_string(),
-                message: tr("are_you_sure").to_string(),
-                confirm_label: tr("clear_cart").to_string(),
-                danger: true,
-                on_confirm: move |_| {
-                    state.cart.set(Cart::default());
-                    notices.set(Vec::new());
-                    show_clear.set(false);
-                    focus_search();
-                },
-                on_cancel: move |_| show_clear.set(false),
+            if *show_clear.read() {
+                ConfirmDialog {
+                    title: tr("clear_cart").to_string(),
+                    message: tr("are_you_sure").to_string(),
+                    confirm_label: tr("clear_cart").to_string(),
+                    danger: true,
+                    on_confirm: move |_| {
+                        state.cart.set(Cart::default());
+                        notices.set(Vec::new());
+                        show_clear.set(false);
+                        focus_search();
+                    },
+                    on_cancel: move |_| show_clear.set(false),
+                }
             }
-        }
 
-        if let Some(detail) = receipt_for_modal {
-            ReceiptModal {
-                data: ReceiptData::Sale(detail),
-                on_close: move |_| {
-                    receipt.set(None);
-                    focus_search();
-                },
+            if let Some(detail) = receipt_for_modal {
+                ReceiptModal {
+                    data: ReceiptData::Sale(detail),
+                    on_close: move |_| {
+                        receipt.set(None);
+                        focus_search();
+                    },
+                }
             }
-        }
         }
     }
 }
@@ -967,7 +1129,9 @@ fn CartRow(line: CartLine, symbol: String, on_change: EventHandler<(i64, i64)>) 
                     Icon { name: "plus", size: 14 }
                 }
             }
-            div { class: "cart-line-total", MoneyText { minor: line_total, symbol: symbol.clone() } }
+            div { class: "cart-line-total",
+                MoneyText { minor: line_total, symbol: symbol.clone() }
+            }
             button {
                 class: "icon-btn danger small",
                 r#type: "button",

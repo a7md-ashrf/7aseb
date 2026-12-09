@@ -82,7 +82,7 @@ fn parse_optional_amount(value: &str) -> Result<Option<i64>, String> {
     }
 }
 
-/// Cost parsing (AUD-02): empty -> `None`, explicit `"0"`/`"0.00"` -> `Some(0)`.
+/// Cost parsing (AUD-02): empty -> `None`, explicit `"0"` -> `Some(0)`.
 /// `cost_minor` allows zero; `parse_optional_amount` is for discounts (`> 0`).
 fn parse_optional_non_negative_amount(value: &str) -> Result<Option<i64>, String> {
     if value.trim().is_empty() {
@@ -272,7 +272,11 @@ pub fn ProductsPage() -> Element {
                             },
                             option { value: "", "{tr(\"all_categories\")}" }
                             for category in categories.iter() {
-                                option { key: "{category.id}", value: "{category.id}", "{category.name}" }
+                                option {
+                                    key: "{category.id}",
+                                    value: "{category.id}",
+                                    "{category.name}"
+                                }
                             }
                         }
                     }
@@ -309,7 +313,9 @@ pub fn ProductsPage() -> Element {
             }
 
             match products() {
-                None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                None => rsx! {
+                    Spinner { label: Some(tr("loading").to_string()) }
+                },
                 Some(Err(failure)) => rsx! {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
@@ -363,7 +369,11 @@ pub fn ProductsPage() -> Element {
                                                                     if let Some(image) = product.image_data_url.clone() {
                                                                         img { src: "{image}", alt: "{product.name}" }
                                                                     } else {
-                                                                        img { src: LOGO, alt: "{product.name}", class: "product-placeholder-logo" }
+                                                                        img {
+                                                                            src: LOGO,
+                                                                            alt: "{product.name}",
+                                                                            class: "product-placeholder-logo",
+                                                                        }
                                                                     }
                                                                 }
                                                                 div {
@@ -379,9 +389,14 @@ pub fn ProductsPage() -> Element {
                                                         td {
                                                             if product.discount_price_minor.is_some() {
                                                                 div {
-                                                                    MoneyText { minor: product.effective_price_minor(), symbol: symbol.clone() }
+                                                                    MoneyText {
+                                                                        minor: product.effective_price_minor(),
+                                                                        symbol: symbol.clone(),
+                                                                    }
                                                                 }
-                                                                div { class: "muted small old-price", dir: "ltr", "{crate::domain::money::format_minor(product.price_minor)}" }
+                                                                div { class: "muted small old-price", dir: "ltr",
+                                                                    "{crate::domain::money::format_minor(product.price_minor)}"
+                                                                }
                                                             } else {
                                                                 MoneyText { minor: product.price_minor, symbol: symbol.clone() }
                                                             }
@@ -393,9 +408,15 @@ pub fn ProductsPage() -> Element {
                                                         }
                                                         td {
                                                             if product.is_active {
-                                                                Badge { label: tr("active").to_string(), tone: Some("success".to_string()) }
+                                                                Badge {
+                                                                    label: tr("active").to_string(),
+                                                                    tone: Some("success".to_string()),
+                                                                }
                                                             } else {
-                                                                Badge { label: tr("inactive").to_string(), tone: Some("neutral".to_string()) }
+                                                                Badge {
+                                                                    label: tr("inactive").to_string(),
+                                                                    tone: Some("neutral".to_string()),
+                                                                }
                                                             }
                                                         }
                                                         td {
@@ -411,7 +432,11 @@ pub fn ProductsPage() -> Element {
                                                                         class: if toggle_product.is_active { "btn btn-ghost btn-sm danger-text" } else { "btn btn-ghost btn-sm" },
                                                                         r#type: "button",
                                                                         onclick: move |_| deactivate_target.set(Some(toggle_product.clone())),
-                                                                        if toggle_product.is_active { "{tr(\"deactivate\")}" } else { "{tr(\"activate\")}" }
+                                                                        if toggle_product.is_active {
+                                                                            "{tr(\"deactivate\")}"
+                                                                        } else {
+                                                                            "{tr(\"activate\")}"
+                                                                        }
                                                                     }
                                                                     button {
                                                                         class: "btn btn-ghost btn-sm danger-text",
@@ -755,7 +780,11 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                                 },
                                 option { value: "", "{tr(\"no_data\")}" }
                                 for category in categories.iter() {
-                                    option { key: "{category.id}", value: "{category.id}", "{category.name}" }
+                                    option {
+                                        key: "{category.id}",
+                                        value: "{category.id}",
+                                        "{category.name}"
+                                    }
                                 }
                             }
                         }
@@ -771,7 +800,7 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                             span { "{tr(\"price\")} *" }
                             input {
                                 r#type: "text",
-                                inputmode: "decimal",
+                                inputmode: "numeric",
                                 dir: "ltr",
                                 value: "{draft.read().price}",
                                 oninput: move |event| draft.with_mut(|draft| draft.price = event.value()),
@@ -782,7 +811,7 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                             span { "{tr(\"discount_price\")}" }
                             input {
                                 r#type: "text",
-                                inputmode: "decimal",
+                                inputmode: "numeric",
                                 dir: "ltr",
                                 value: "{draft.read().discount}",
                                 oninput: move |event| draft.with_mut(|draft| draft.discount = event.value()),
@@ -793,7 +822,7 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                             span { "{tr(\"cost\")}" }
                             input {
                                 r#type: "text",
-                                inputmode: "decimal",
+                                inputmode: "numeric",
                                 dir: "ltr",
                                 value: "{draft.read().cost}",
                                 oninput: move |event| draft.with_mut(|draft| draft.cost = event.value()),
@@ -840,7 +869,11 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                             r#type: "button",
                             disabled: *busy.read(),
                             onclick: move |_| save(),
-                            if *busy.read() { "{tr(\"loading\")}" } else { "{tr(\"save\")}" }
+                            if *busy.read() {
+                                "{tr(\"loading\")}"
+                            } else {
+                                "{tr(\"save\")}"
+                            }
                         }
                     }
                 }
@@ -852,7 +885,11 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                             img { src: "{preview}", alt: "{tr(\"image\")}" }
                         } else {
                             div { class: "image-placeholder",
-                                img { src: LOGO, alt: "{tr(\"image\")}", class: "product-placeholder-logo large" }
+                                img {
+                                    src: LOGO,
+                                    alt: "{tr(\"image\")}",
+                                    class: "product-placeholder-logo large",
+                                }
                                 span { class: "muted small", "{tr(\"no_image\")}" }
                             }
                         }
@@ -866,8 +903,16 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                     p { class: "muted small", "{tr(\"image_hint\")}" }
                     if let Some(product) = existing.as_ref() {
                         div { class: "image-meta",
-                            div { class: "summary-row", span { "{tr(\"stock\")}" } strong { dir: "ltr", "{product.stock_qty}" } }
-                            div { class: "summary-row", span { "{tr(\"price\")}" } strong { dir: "ltr", "{crate::domain::money::format_minor(product.price_minor)} {symbol}" } }
+                            div { class: "summary-row",
+                                span { "{tr(\"stock\")}" }
+                                strong { dir: "ltr", "{product.stock_qty}" }
+                            }
+                            div { class: "summary-row",
+                                span { "{tr(\"price\")}" }
+                                strong { dir: "ltr",
+                                    "{crate::domain::money::format_minor(product.price_minor)} {symbol}"
+                                }
+                            }
                         }
                     }
                 }
@@ -883,12 +928,15 @@ mod tests {
     // AUD-02: cost parsing accepts zero; discount parsing stays strict (> 0).
     #[test]
     fn cost_accepts_zero_and_empty_but_discount_requires_positive() {
-        // Cost: "" -> None, "0"/"0.00" -> Some(0), "12.50" -> Some(1250).
+        // Cost: "" -> None, "0" -> Some(0), "12" -> Some(1200); decimals are rejected.
         assert_eq!(parse_optional_non_negative_amount(""), Ok(None));
         assert_eq!(parse_optional_non_negative_amount("  "), Ok(None));
         assert_eq!(parse_optional_non_negative_amount("0"), Ok(Some(0)));
-        assert_eq!(parse_optional_non_negative_amount("0.00"), Ok(Some(0)));
-        assert_eq!(parse_optional_non_negative_amount("12.50"), Ok(Some(1250)));
+        assert_eq!(
+            parse_optional_non_negative_amount("0.00"),
+            Err("error.invalid_amount".to_string())
+        );
+        assert_eq!(parse_optional_non_negative_amount("12"), Ok(Some(1200)));
         assert_eq!(
             parse_optional_non_negative_amount("-1"),
             Err("error.invalid_amount".to_string())
@@ -900,14 +948,14 @@ mod tests {
 
         // Discount: "" -> None, but zero/negative are rejected.
         assert_eq!(parse_optional_amount(""), Ok(None));
-        assert_eq!(parse_optional_amount("12.50"), Ok(Some(1250)));
+        assert_eq!(parse_optional_amount("12"), Ok(Some(1200)));
         assert_eq!(
             parse_optional_amount("0"),
             Err("error.discount_invalid".to_string())
         );
         assert_eq!(
             parse_optional_amount("0.00"),
-            Err("error.discount_invalid".to_string())
+            Err("error.invalid_amount".to_string())
         );
         assert_eq!(
             parse_optional_amount("-1"),

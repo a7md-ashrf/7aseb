@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-use crate::domain::money::tax_for_line;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaxConfig {
     pub enabled: bool,
@@ -115,13 +113,21 @@ impl Quote {
 }
 
 /// Price a cart authoritatively. All arithmetic is integer.
+///
+/// Tax is calculated for the invoice and then allocated to lines by largest
+/// remainder. Every line tax is a whole Egyptian pound, so receipts and
+/// refunds never contain sub-pound residue.
 pub fn quote(cart: &Cart, tax: TaxConfig) -> Quote {
     let mut lines = Vec::with_capacity(cart.lines.len());
-    let mut subtotal = 0i64;
-    let mut discount_total = 0i64;
-    let mut tax_total = 0i64;
-    let mut total = 0i64;
+    let mut tax_parts: Vec<(usize, i64, i128)> = Vec::new();
+    let mut tax_numerator_sum = 0i128;
     let mut has_overflow = false;
+    let enabled = tax.enabled && tax.rate_bps > 0;
+    let denominator = if tax.inclusive {
+        10_000i128 + tax.rate_bps as i128
+    } else {
+        10_000i128
+    };
 
     for line in &cart.lines {
         let base = line
@@ -131,36 +137,25 @@ pub fn quote(cart: &Cart, tax: TaxConfig) -> Quote {
                 has_overflow = true;
                 line.unit_price_minor.saturating_mul(line.quantity)
             });
-        let tax_amount = tax_for_line(base, tax.rate_bps, tax.inclusive, tax.enabled);
-        let final_amount = if tax.enabled && !tax.inclusive {
-            base.checked_add(tax_amount).unwrap_or_else(|| {
-                has_overflow = true;
-                base.saturating_add(tax_amount)
-            })
-        } else {
-            base
-        };
         let discount_unit = (line.normal_price_minor - line.unit_price_minor).max(0);
         let discount = discount_unit.checked_mul(line.quantity).unwrap_or_else(|| {
             has_overflow = true;
             discount_unit.saturating_mul(line.quantity)
         });
-        subtotal = subtotal.checked_add(base).unwrap_or_else(|| {
-            has_overflow = true;
-            subtotal.saturating_add(base)
-        });
-        discount_total = discount_total.checked_add(discount).unwrap_or_else(|| {
-            has_overflow = true;
-            discount_total.saturating_add(discount)
-        });
-        tax_total = tax_total.checked_add(tax_amount).unwrap_or_else(|| {
-            has_overflow = true;
-            tax_total.saturating_add(tax_amount)
-        });
-        total = total.checked_add(final_amount).unwrap_or_else(|| {
-            has_overflow = true;
-            total.saturating_add(final_amount)
-        });
+        if enabled && base > 0 {
+            let numerator = base as i128 * tax.rate_bps as i128;
+            tax_numerator_sum = tax_numerator_sum.checked_add(numerator).unwrap_or_else(|| {
+                has_overflow = true;
+                i128::MAX / 2
+            });
+            let floor_piastres = numerator / denominator;
+            let remainder = numerator % denominator;
+            tax_parts.push((
+                lines.len(),
+                (floor_piastres / 100) as i64,
+                (floor_piastres % 100) * denominator + remainder,
+            ));
+        }
         lines.push(PricedLine {
             product_id: line.product_id,
             name: line.name.clone(),
@@ -169,10 +164,68 @@ pub fn quote(cart: &Cart, tax: TaxConfig) -> Quote {
             unit_price_minor: line.unit_price_minor,
             discount_minor: discount,
             base_minor: base,
-            tax_minor: tax_amount,
-            final_amount_minor: final_amount,
+            tax_minor: 0,
+            final_amount_minor: base,
             cost_minor: line.cost_minor,
         });
+    }
+
+    let invoice_units = if tax_parts.is_empty() {
+        0
+    } else {
+        crate::domain::money::div_round_half_up_i128(tax_numerator_sum, denominator * 100)
+    };
+    let allocated: i128 = tax_parts.iter().map(|(_, units, _)| *units as i128).sum();
+    let mut remaining = invoice_units.saturating_sub(allocated);
+
+    tax_parts.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    let count = tax_parts.len();
+    let mut extra = vec![0i64; count];
+    let mut index = 0usize;
+    while remaining > 0 && count > 0 {
+        extra[index % count] += 1;
+        remaining -= 1;
+        index += 1;
+    }
+    for (position, (line_index, units, _)) in tax_parts.iter().enumerate() {
+        let tax_units = units + extra[position];
+        let tax_amount = tax_units.saturating_mul(100);
+        let line = &mut lines[*line_index];
+        line.tax_minor = tax_amount;
+        if !tax.inclusive {
+            line.final_amount_minor =
+                line.base_minor.checked_add(tax_amount).unwrap_or_else(|| {
+                    has_overflow = true;
+                    line.base_minor.saturating_add(tax_amount)
+                });
+        }
+    }
+
+    let mut subtotal = 0i64;
+    let mut discount_total = 0i64;
+    let mut tax_total = 0i64;
+    let mut total = 0i64;
+    for line in &lines {
+        subtotal = subtotal.checked_add(line.base_minor).unwrap_or_else(|| {
+            has_overflow = true;
+            subtotal.saturating_add(line.base_minor)
+        });
+        discount_total = discount_total
+            .checked_add(line.discount_minor)
+            .unwrap_or_else(|| {
+                has_overflow = true;
+                discount_total.saturating_add(line.discount_minor)
+            });
+        tax_total = tax_total.checked_add(line.tax_minor).unwrap_or_else(|| {
+            has_overflow = true;
+            tax_total.saturating_add(line.tax_minor)
+        });
+        total = total
+            .checked_add(line.final_amount_minor)
+            .unwrap_or_else(|| {
+                has_overflow = true;
+                total.saturating_add(line.final_amount_minor)
+            });
     }
 
     // The displayed pre-discount subtotal is an intermediate total too: it
@@ -215,6 +268,14 @@ impl PaymentMethod {
             "card" => Some(PaymentMethod::Card),
             "credit" => Some(PaymentMethod::Credit),
             _ => None,
+        }
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            PaymentMethod::Cash => "cash",
+            PaymentMethod::Card => "card",
+            PaymentMethod::Credit => "credit",
         }
     }
 }

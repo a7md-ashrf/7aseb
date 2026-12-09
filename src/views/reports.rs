@@ -7,7 +7,7 @@ use crate::components::ui::{
 use crate::data::products::ProductFilter;
 use crate::data::returns::ReturnFilter;
 use crate::domain::returns::Return;
-use crate::domain::sale::{PaymentMethod, Sale, SaleStatus};
+use crate::domain::sale::{Sale, SaleStatus};
 use crate::domain::shift::ShiftSummary;
 use crate::i18n::sale_status_key as status_key;
 use crate::platform::clock::format_datetime;
@@ -103,7 +103,7 @@ pub fn ReportsPage() -> Element {
                             payment: None,
                             status: None,
                             query: None,
-                            limit: 1000,
+                            limit: 0,
                         },
                     )?;
                     let returns = reports::returns_report(
@@ -115,10 +115,10 @@ pub fn ReportsPage() -> Element {
                             shift_id: None,
                             cashier_id: applied.2,
                             product_id: None,
-                            limit: 500,
+                            limit: 0,
                         },
                     )?;
-                    let shifts = reports::shift_summaries(&actor, &db, applied.2, from, to, 50)?;
+                    let shifts = reports::shift_summaries(&actor, &db, applied.2, from, to, 0)?;
                     // Summary cards use SQL/i128-checked totals (not sums over
                     // truncated `Vec`s), and honor the user filter (AUD-03).
                     let cashier_id = applied.2;
@@ -186,12 +186,7 @@ pub fn ReportsPage() -> Element {
                 title: tr("reports").to_string(),
                 subtitle: Some(tr("date_range").to_string()),
                 actions: rsx! {
-                    button {
-                        class: "btn btn-secondary",
-                        r#type: "button",
-                        onclick: move |_| today(),
-                        "{tr(\"today\")}"
-                    }
+                    button { class: "btn btn-secondary", r#type: "button", onclick: move |_| today(), "{tr(\"today\")}" }
                 },
             }
 
@@ -238,7 +233,9 @@ pub fn ReportsPage() -> Element {
             FieldError { message: error.read().clone() }
 
             match current {
-                None => rsx! { Spinner { label: Some(tr("loading").to_string()) } },
+                None => rsx! {
+                    Spinner { label: Some(tr("loading").to_string()) }
+                },
                 Some(Err(failure)) => rsx! {
                     EmptyState {
                         title: tr(&failure.key).to_string(),
@@ -322,7 +319,7 @@ pub fn ReportsPage() -> Element {
                                                 td { dir: "ltr", "{sale.receipt_no}" }
                                                 td { dir: "ltr", "{format_datetime(sale.created_at)}" }
                                                 td { "{sale.cashier_name}" }
-                                                td { if sale.payment_method == PaymentMethod::Cash { "{tr(\"cash\")}" } else { "{tr(\"card\")}" } }
+                                                td { "{tr(sale.payment_method.label_key())}" }
                                                 td { dir: "ltr", "{crate::domain::money::format_minor(sale.total_minor)}" }
                                                 td {
                                                     Badge {
@@ -412,10 +409,7 @@ pub fn ReportsPage() -> Element {
                             }
                         },
                         if bundle.shifts.is_empty() {
-                            EmptyState {
-                                title: tr("no_data").to_string(),
-                                icon: Some("clock".to_string()),
-                            }
+                            EmptyState { title: tr("no_data").to_string(), icon: Some("clock".to_string()) }
                         } else {
                             div { class: "table-wrap",
                                 table { class: "data-table compact",
@@ -443,9 +437,15 @@ pub fn ReportsPage() -> Element {
                                                     }
                                                 }
                                                 td { dir: "ltr", "{shift.sales_count}" }
-                                                td { dir: "ltr", "{crate::domain::money::format_minor(shift.sales_gross_minor)}" }
-                                                td { dir: "ltr", "{crate::domain::money::format_minor(shift.refunds_total_minor)}" }
-                                                td { dir: "ltr", "{shift.variance_minor.map(crate::domain::money::format_minor).unwrap_or_else(|| \"—\".to_string())}" }
+                                                td { dir: "ltr",
+                                                    "{crate::domain::money::format_minor(shift.sales_gross_minor)}"
+                                                }
+                                                td { dir: "ltr",
+                                                    "{crate::domain::money::format_minor(shift.refunds_total_minor)}"
+                                                }
+                                                td { dir: "ltr",
+                                                    "{shift.variance_minor.map(crate::domain::money::format_minor).unwrap_or_else(|| \"—\".to_string())}"
+                                                }
                                             }
                                         }
                                     }
@@ -462,7 +462,9 @@ pub fn ReportsPage() -> Element {
                                 class: "btn btn-secondary btn-sm",
                                 r#type: "button",
                                 onclick: move |_| {
-                                    let Some(actor) = state.actor() else { return; };
+                                    let Some(actor) = state.actor() else {
+                                        return;
+                                    };
                                     let result = catalog::list_products(
                                         &actor,
                                         &services().db,
@@ -471,7 +473,7 @@ pub fn ReportsPage() -> Element {
                                             category_id: None,
                                             only_active: false,
                                             low_stock: false,
-                                            limit: 1000,
+                                            limit: 0,
                                             offset: 0,
                                         },
                                     );

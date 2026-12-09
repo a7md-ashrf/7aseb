@@ -45,7 +45,7 @@ impl Draft {
             return_policy_text: settings.return_policy_text.clone(),
             auto_lock_minutes: settings.auto_lock_minutes.to_string(),
             tax_enabled: settings.tax_enabled,
-            tax_rate: crate::domain::money::format_minor(settings.tax_rate_bps),
+            tax_rate: (settings.tax_rate_bps / 100).to_string(),
             tax_inclusive: settings.tax_inclusive,
             cash_drawer_enabled: settings.cash_drawer_enabled,
             backup_dir: settings.backup_dir.clone(),
@@ -57,11 +57,6 @@ impl Draft {
     fn apply(&self, base: &Settings) -> Result<Settings, String> {
         let int = |value: &str, key: &str| -> Result<i64, String> {
             value.trim().parse::<i64>().map_err(|_| key.to_string())
-        };
-        let amount = |value: &str| -> Result<i64, String> {
-            crate::domain::money::parse_amount(value)
-                .map(|amount| amount.minor())
-                .ok_or_else(|| "error.invalid_amount".to_string())
         };
         let mut next = base.clone();
         next.store_name = self.store_name.trim().to_string();
@@ -77,7 +72,11 @@ impl Draft {
         next.return_policy_text = self.return_policy_text.trim().to_string();
         next.auto_lock_minutes = int(&self.auto_lock_minutes, "error.auto_lock")?;
         next.tax_enabled = self.tax_enabled;
-        next.tax_rate_bps = amount(&self.tax_rate)?;
+        let tax_percent = int(&self.tax_rate, "error.tax_rate")?;
+        if !(0..=100).contains(&tax_percent) {
+            return Err("error.tax_rate".to_string());
+        }
+        next.tax_rate_bps = tax_percent * 100;
         next.tax_inclusive = self.tax_inclusive;
         next.cash_drawer_enabled = self.cash_drawer_enabled;
         next.backup_dir = self.backup_dir.trim().to_string();
@@ -138,8 +137,7 @@ pub fn SettingsPage() -> Element {
             FieldError { message: error.read().clone() }
 
             div { class: "settings-grid",
-                SectionCard {
-                    title: tr("general").to_string(),
+                SectionCard { title: tr("general").to_string(),
                     div { class: "form-grid",
                         label { class: "field",
                             span { "{tr(\"store_name\")}" }
@@ -189,8 +187,7 @@ pub fn SettingsPage() -> Element {
                     }
                 }
 
-                SectionCard {
-                    title: tr("receipt_settings").to_string(),
+                SectionCard { title: tr("receipt_settings").to_string(),
                     div { class: "form-grid",
                         label { class: "field",
                             span { "{tr(\"receipt_prefix\")}" }
@@ -230,15 +227,16 @@ pub fn SettingsPage() -> Element {
                             input {
                                 r#type: "checkbox",
                                 checked: draft.read().receipt_print_automatically,
-                                onchange: move |event| draft.with_mut(|draft| draft.receipt_print_automatically = event.checked()),
+                                onchange: move |event| {
+                                    draft.with_mut(|draft| draft.receipt_print_automatically = event.checked())
+                                },
                             }
                             span { "{tr(\"receipt_print_automatically\")}" }
                         }
                     }
                 }
 
-                SectionCard {
-                    title: tr("returns_settings").to_string(),
+                SectionCard { title: tr("returns_settings").to_string(),
                     div { class: "form-grid",
                         label { class: "field",
                             span { "{tr(\"return_window_days\")}" }
@@ -280,8 +278,7 @@ pub fn SettingsPage() -> Element {
                     }
                 }
 
-                SectionCard {
-                    title: tr("tax_settings").to_string(),
+                SectionCard { title: tr("tax_settings").to_string(),
                     div { class: "form-grid",
                         label { class: "check-row span-2",
                             input {
@@ -295,7 +292,7 @@ pub fn SettingsPage() -> Element {
                             span { "{tr(\"tax_rate\")}" }
                             input {
                                 r#type: "text",
-                                inputmode: "decimal",
+                                inputmode: "numeric",
                                 dir: "ltr",
                                 value: "{draft.read().tax_rate}",
                                 oninput: move |event| draft.with_mut(|draft| draft.tax_rate = event.value()),
@@ -312,8 +309,7 @@ pub fn SettingsPage() -> Element {
                     }
                 }
 
-                SectionCard {
-                    title: tr("cash_drawer").to_string(),
+                SectionCard { title: tr("cash_drawer").to_string(),
                     label { class: "check-row",
                         input {
                             r#type: "checkbox",
@@ -325,8 +321,7 @@ pub fn SettingsPage() -> Element {
                     p { class: "muted small", "{tr(\"shift_open_hint\")}" }
                 }
 
-                SectionCard {
-                    title: tr("backups").to_string(),
+                SectionCard { title: tr("backups").to_string(),
                     div { class: "form-grid",
                         label { class: "field span-2",
                             span { "{tr(\"backup_dir\")}" }
@@ -367,7 +362,11 @@ pub fn SettingsPage() -> Element {
                     r#type: "button",
                     disabled: *busy.read(),
                     onclick: move |_| save(),
-                    if *busy.read() { "{tr(\"loading\")}" } else { "{tr(\"save\")}" }
+                    if *busy.read() {
+                        "{tr(\"loading\")}"
+                    } else {
+                        "{tr(\"save\")}"
+                    }
                 }
             }
         }
