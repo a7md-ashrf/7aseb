@@ -87,10 +87,10 @@ pub fn list(conn: &Connection, filter: &ProductFilter) -> AppResult<Vec<Product>
     let normalized = normalize_search(&filter.query);
     if !normalized.is_empty() {
         conditions.push(format!(
-            "(p.search_text LIKE '%' || ?{0} || '%' OR p.name LIKE '%' || ?{0} || '%')",
+            "(p.search_text LIKE ?{0} ESCAPE '\\' OR p.name LIKE ?{0} ESCAPE '\\')",
             args.len() + 1
         ));
-        args.push(normalized.clone().into());
+        args.push(crate::domain::text::like_contains(&normalized).into());
     }
     if filter.low_stock {
         conditions.push("p.is_active = 1 AND p.stock_qty <= p.reorder_level".to_string());
@@ -170,14 +170,27 @@ pub fn search_for_sale(conn: &Connection, query: &str, limit: i64) -> AppResult<
     }
 
     let sql = format!(
-        "{base} WHERE p.is_active = 1 AND p.search_text LIKE '%' || ?1 || '%'
-         ORDER BY (p.stock_qty > 0) DESC, (p.name LIKE ?1 || '%') DESC, p.name
-         LIMIT ?2",
+        "{base} WHERE p.is_active = 1 AND p.search_text LIKE ?1 ESCAPE '\\'
+         ORDER BY (p.stock_qty > 0) DESC, (p.name LIKE ?2 ESCAPE '\\') DESC, p.name
+         LIMIT ?3",
         base = base_select()
     );
     let mut stmt = conn.prepare(&sql).map_err(AppError::from)?;
     let rows = stmt
-        .query_map(params![normalized, limit], map_product)
+        .query_map(
+            params![
+                crate::domain::text::like_contains(&normalized),
+                format!(
+                    "{}%",
+                    normalized
+                        .replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_")
+                ),
+                limit
+            ],
+            map_product,
+        )
         .map_err(AppError::from)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }

@@ -215,7 +215,7 @@ pub fn ProductsPage() -> Element {
                 delete_target.set(None);
                 delete_password.set(String::new());
                 delete_error.set(None);
-                state.ok("product_deleted");
+                state.ok("deleted_product");
                 products.restart();
             }
             Err(failure) => delete_error.set(Some(tr(&failure.key).to_string())),

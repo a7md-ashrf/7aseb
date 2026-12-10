@@ -217,14 +217,18 @@ pub fn list(conn: &Connection, filter: &SaleFilter) -> AppResult<Vec<Sale>> {
     }
     if let Some(query) = filter.query.as_ref().filter(|q| !q.trim().is_empty()) {
         // AUD-07: match receipt number, cashier name, or product name/SKU.
-        let like = format!("%{}%", query.trim());
+        let like = crate::domain::text::like_contains(query.trim());
         args.push(like.clone().into());
         args.push(like.clone().into());
         args.push(like.clone().into());
         args.push(like.into());
         let n = args.len();
         sql.push_str(&format!(
-            " AND (s.receipt_no LIKE ?{} OR u.display_name LIKE ?{}               OR EXISTS (SELECT 1 FROM sale_items si WHERE si.sale_id = s.id                          AND (si.name_snapshot LIKE ?{} OR si.sku_snapshot LIKE ?{})))",
+            " AND (s.receipt_no LIKE ?{} ESCAPE '\\'
+                   OR u.display_name LIKE ?{} ESCAPE '\\'
+                   OR EXISTS (SELECT 1 FROM sale_items si WHERE si.sale_id = s.id
+                              AND (si.name_snapshot LIKE ?{} ESCAPE '\\'
+                                   OR si.sku_snapshot LIKE ?{} ESCAPE '\\')))",
             n - 3,
             n - 2,
             n - 1,
@@ -384,7 +388,9 @@ pub fn profit_range(
     };
     let sql = format!(
         "SELECT si.final_amount_minor, si.refunded_amount_minor, si.tax_minor,
-                si.quantity, si.refunded_quantity, si.cost_snapshot_minor
+                si.quantity, si.refunded_quantity, si.cost_snapshot_minor,
+                (SELECT COALESCE(SUM(ri.quantity), 0) FROM return_items ri
+                 WHERE ri.sale_item_id = si.id AND ri.disposition <> 'sellable')
          FROM sale_items si JOIN sales s ON s.id = si.sale_id
          WHERE s.created_at >= ?1 AND s.created_at < ?2{cashier_clause}"
     );
@@ -398,33 +404,42 @@ pub fn profit_range(
                 row.get::<_, i64>(3)?,
                 row.get::<_, i64>(4)?,
                 row.get::<_, i64>(5)?,
+                row.get::<_, i64>(6)?,
             ))
         })
         .map_err(AppError::from)?;
 
     let mut profit: i128 = 0;
     for row in rows {
-        let (final_amount, refunded_amount, tax, quantity, refunded_quantity, cost) =
+        let (final_amount, refunded_amount, tax, quantity, refunded_quantity, cost, non_sellable) =
             row.map_err(AppError::from)?;
-        if refunded_quantity >= quantity {
-            continue;
+        let mut contribution: i128 = 0;
+        if refunded_quantity < quantity {
+            let kept = quantity as i128 - refunded_quantity as i128;
+            let kept_tax = if quantity > 0 {
+                (tax as i128)
+                    .checked_mul(kept)
+                    .and_then(|value| value.checked_add(quantity as i128 / 2))
+                    .ok_or_else(|| AppError::new("error.numeric_overflow"))?
+                    / quantity as i128
+            } else {
+                0
+            };
+            contribution = (final_amount as i128 - refunded_amount as i128)
+                .checked_sub(kept_tax)
+                .and_then(|value| {
+                    kept.checked_mul(cost as i128)
+                        .and_then(|cost_total| value.checked_sub(cost_total))
+                })
+                .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
         }
-        let kept = quantity as i128 - refunded_quantity as i128;
-        let kept_tax = if quantity > 0 {
-            (tax as i128)
-                .checked_mul(kept)
-                .and_then(|value| value.checked_add(quantity as i128 / 2))
-                .ok_or_else(|| AppError::new("error.numeric_overflow"))?
-                / quantity as i128
-        } else {
-            0
-        };
-        let contribution = (final_amount as i128 - refunded_amount as i128)
-            .checked_sub(kept_tax)
-            .and_then(|value| {
-                kept.checked_mul(cost as i128)
-                    .and_then(|cost_total| value.checked_sub(cost_total))
-            })
+        // Damaged/write-off units left the sellable ledger, so their cost is a
+        // loss rather than inventory that came back.
+        let disposal_loss = (non_sellable as i128)
+            .checked_mul(cost as i128)
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
+        contribution = contribution
+            .checked_sub(disposal_loss)
             .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
         profit = profit
             .checked_add(contribution)

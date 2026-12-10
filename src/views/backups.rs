@@ -210,7 +210,7 @@ pub fn BackupsPage() -> Element {
                                             tr {
                                                 th { "{tr(\"backup_dir\")}" }
                                                 th { "{tr(\"date_time\")}" }
-                                                th { "{tr(\"amount\")}" }
+                                                th { "{tr(\"size\")}" }
                                                 th { "{tr(\"actions\")}" }
                                             }
                                         }

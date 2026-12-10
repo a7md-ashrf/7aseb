@@ -316,7 +316,7 @@ pub fn LoginForm() -> Element {
         approval_error.set(None);
         let float_minor = if cash_drawer {
             let Some(float) = parse_amount(&opening_float.read()) else {
-                error.set(Some(tr("error.invalid_amount").to_string()));
+                approval_error.set(Some(tr("error.invalid_amount").to_string()));
                 return;
             };
             float.minor()

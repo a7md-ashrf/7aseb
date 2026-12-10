@@ -166,6 +166,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                     .map(|line| (line.sale_item_id, 0))
                     .collect::<HashMap<_, _>>();
                 quantities.set(defaults);
+                dispositions.set(HashMap::new());
                 sale.set(Some(detail));
                 eligibility.set(Some(elig));
                 reason.set(String::new());
@@ -218,6 +219,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                     .map(|line| (line.sale_item_id, 0))
                     .collect::<HashMap<_, _>>();
                 quantities.set(defaults);
+                dispositions.set(HashMap::new());
                 sale.set(Some(detail));
                 eligibility.set(Some(elig));
                 reason.set(String::new());
@@ -309,6 +311,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                 sale.set(None);
                 eligibility.set(None);
                 quantities.set(HashMap::new());
+                dispositions.set(HashMap::new());
                 reason.set(String::new());
                 note.set(String::new());
                 receipt_no.set(String::new());

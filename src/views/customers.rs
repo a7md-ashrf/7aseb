@@ -167,6 +167,7 @@ pub fn CustomerDetailPage(customer_id: i64) -> Element {
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let symbol = state.settings.read().currency_symbol.clone();
+    let receipt_width = state.settings.read().receipt_width_mm;
     let is_admin = state.is_admin();
     let mut refresh = use_signal(|| 0u32);
     let mut rename_value = use_signal(String::new);
@@ -275,7 +276,7 @@ pub fn CustomerDetailPage(customer_id: i64) -> Element {
                     }
                 },
                 Some(Ok((customer, debt_rows, entries))) => rsx! {
-                    div { class: "receipt-print-area",
+                    div { class: "receipt-print-area", style: "width: {receipt_width}mm",
                         SectionCard { title: customer.name.clone(),
                             div { class: "summary-row",
                                 span { "{tr(\"debt_outstanding\")}" }

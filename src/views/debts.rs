@@ -193,6 +193,7 @@ pub fn DebtDetailPage(debt_id: i64) -> Element {
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let symbol = state.settings.read().currency_symbol.clone();
+    let receipt_width = state.settings.read().receipt_width_mm;
     let mut refresh = use_signal(|| 0u32);
     let mut payment = use_signal(String::new);
     let mut method = use_signal(|| PaymentMethod::Cash);
@@ -406,7 +407,7 @@ pub fn DebtDetailPage(debt_id: i64) -> Element {
                     }
                     if let Some((amount, payment_method, balance, paid_at)) = *last_payment.read() {
                         div { class: "card stack payment-print-card",
-                            div { class: "receipt-print-area",
+                            div { class: "receipt-print-area", style: "width: {receipt_width}mm",
                                 h3 { "{tr(\"debt_payment\")}" }
                                 div { class: "summary-row",
                                     span { "{tr(\"customer\")}" }

@@ -153,7 +153,7 @@ fn ProductNew() -> Element {
 #[component]
 fn ProductEdit(id: i64) -> Element {
     rsx! {
-        views::products::ProductFormPage { product_id: Some(id) }
+        views::products::ProductFormPage { key: "{id}", product_id: Some(id) }
     }
 }
 
@@ -188,7 +188,7 @@ fn Sales() -> Element {
 #[component]
 fn SaleDetailPage(id: i64) -> Element {
     rsx! {
-        views::sales::SaleDetailPage { sale_id: id }
+        views::sales::SaleDetailPage { key: "{id}", sale_id: id }
     }
 }
 
@@ -202,7 +202,7 @@ fn CustomersPage() -> Element {
 #[component]
 fn CustomerDetailPage(id: i64) -> Element {
     rsx! {
-        views::customers::CustomerDetailPage { customer_id: id }
+        views::customers::CustomerDetailPage { key: "{id}", customer_id: id }
     }
 }
 
@@ -216,7 +216,7 @@ fn DebtsPage() -> Element {
 #[component]
 fn DebtDetailPage(id: i64) -> Element {
     rsx! {
-        views::debts::DebtDetailPage { debt_id: id }
+        views::debts::DebtDetailPage { key: "{id}", debt_id: id }
     }
 }
 

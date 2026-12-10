@@ -63,7 +63,11 @@ pub fn day_range_utc(ms: i64) -> (i64, i64) {
     let date = local.date_naive();
     let start = local_day_start(date)
         .unwrap_or_else(|| Local.from_utc_datetime(&date.and_hms_opt(0, 0, 0).unwrap_or_default()));
-    let end = date.succ_opt().and_then(local_day_start).unwrap_or(start);
+    let end = date
+        .succ_opt()
+        .and_then(local_day_start)
+        .filter(|end| *end > start)
+        .unwrap_or_else(|| start + chrono::Duration::hours(24));
     (start.timestamp_millis(), end.timestamp_millis())
 }
 

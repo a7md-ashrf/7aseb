@@ -395,6 +395,31 @@ fn damaged_return_is_refunded_without_restocking() {
             .count(),
         0
     );
+
+    let eligibility =
+        returns::eligibility(&fixture.actor, &fixture.db, sale.sale.id, false).unwrap();
+    returns::create_return(
+        &fixture.actor,
+        &fixture.db,
+        &ReturnRequest {
+            sale_id: sale.sale.id,
+            items: vec![ReturnSelection {
+                sale_item_id: eligibility.lines[0].sale_item_id,
+                quantity: 1,
+                disposition: ReturnDisposition::WriteOff,
+            }],
+            reason: "written off".to_string(),
+            note: None,
+            receiptless: false,
+            monetary_refund_method: None,
+        },
+    )
+    .unwrap();
+    // Two units cost 1,000 total and neither came back into inventory.
+    assert_eq!(
+        reports::profit(&fixture.actor, &fixture.db, 0, i64::MAX, None).unwrap(),
+        -1_000
+    );
 }
 
 #[test]
@@ -443,6 +468,15 @@ fn customer_merge_moves_debts_without_touching_the_ledger() {
         crate::services::debts::customer_statement(&fixture.actor, &fixture.db, second.id).unwrap();
     assert_eq!(target.id, second.id);
     assert!(statement_debts.iter().any(|debt| debt.id == debt_id));
+    let balances =
+        crate::services::debts::customers_with_balance(&fixture.actor, &fixture.db, "").unwrap();
+    let target_balance = balances
+        .iter()
+        .find(|(customer, _)| customer.id == second.id)
+        .map(|(_, balance)| *balance)
+        .unwrap();
+    assert_eq!(target_balance, sale.sale.total_minor);
+    assert!(balances.iter().all(|(customer, _)| customer.id != first.id));
 }
 
 #[test]

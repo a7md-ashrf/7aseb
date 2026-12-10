@@ -1,7 +1,8 @@
 ## Skills
-Project skills live in .opencode/skills/; `npx skills add` installs project-scope skills into .agents/skills/ and OpenCode loads those too. Load them with the skill tool:
+Project skills live in .agents/skills/ (`npx skills add` installs project-scope skills there and OpenCode loads that directory). Load them with the skill tool:
 - smart-agent-workflow: use for every non-trivial task (plan, implement, verify, review diff).
-- token-economy: installed from `firdavsi-tech/token-economy` in project scope under `.opencode/skills/token-economy`; use for token/cost optimization, tool-selection discipline, compaction, and subagent delegation. Update with `npx skills update token-economy`.
+- guard skills (clean-code-guard, test-guard, docs-guard): installed from `amElnagdy/guard-skills` under `.agents/skills/`; run them as review passes on code, test, and docs diffs.
+- teach: installed from `mattpocock/skills` under `.agents/skills/teach`; user-invoked teaching workspace (MISSION.md, lessons/, reference/, learning-records/).
 - Source code is authoritative. `/docs` is local-only and Git-ignored; after documenting a source review, run `python3 docs/check-documentation-freshness.py` without `--refresh` until source and document have been reviewed together.
 Always record new conventions, commands, decisions, and remaining work here.
 

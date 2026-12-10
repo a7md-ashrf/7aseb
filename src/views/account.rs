@@ -61,8 +61,13 @@ pub fn AccountPage() -> Element {
         });
     };
 
+    let mut recovery_busy = use_signal(|| false);
     let mut generate = move |_| {
+        if *recovery_busy.read() {
+            return;
+        }
         recovery_error.set(None);
+        recovery_busy.set(true);
         let password = recovery_password.read().clone();
         spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
@@ -84,6 +89,7 @@ pub fn AccountPage() -> Element {
                 Ok(Err(failure)) => recovery_error.set(Some(tr(&failure.key).to_string())),
                 Err(_) => recovery_error.set(Some(tr("unexpected_error").to_string())),
             }
+            recovery_busy.set(false);
         });
     };
 
@@ -211,7 +217,10 @@ pub fn AccountPage() -> Element {
                                 oninput: move |event| recovery_password.set(event.value()),
                             }
                         }
-                        button { class: "btn btn-secondary", r#type: "submit",
+                        button {
+                            class: "btn btn-secondary",
+                            r#type: "submit",
+                            disabled: *recovery_busy.read(),
                             "{tr(\"generate_recovery\")}"
                         }
                     }

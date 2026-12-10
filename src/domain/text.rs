@@ -49,6 +49,15 @@ pub fn product_search_text(
     normalize_search(&raw)
 }
 
+/// Escapes `%`, `_`, and the escape character for a `LIKE ... ESCAPE '\'`.
+pub fn like_contains(input: &str) -> String {
+    let escaped = input
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
 /// Escapes a user query for an FTS5 trigram MATCH expression.
 pub fn fts_query(input: &str) -> String {
     let normalized = normalize_search(input);
@@ -67,6 +76,11 @@ mod tests {
         assert_eq!(normalize_search("مصطفى"), "مصطفي");
         assert_eq!(normalize_search("سبورةٌ"), "سبوره");
         assert_eq!(normalize_search("  Multiple   Spaces  "), "multiple spaces");
+    }
+
+    #[test]
+    fn escapes_like_wildcards() {
+        assert_eq!(like_contains("50%_off\\"), "%50\\%\\_off\\\\%");
     }
 
     #[test]

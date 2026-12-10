@@ -58,11 +58,21 @@ pub fn process(bytes: &[u8]) -> AppResult<ProcessedImage> {
                 height: out_h,
             });
         }
-        quality = quality.saturating_sub(10);
+        quality = if quality > 40 {
+            (quality - 10).max(40)
+        } else {
+            40
+        };
     }
 }
 
 pub fn read_file(path: &std::path::Path) -> AppResult<Vec<u8>> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| err_detail("error.image_read", format!("{}: {e}", path.display())))?
+        .len();
+    if size > MAX_INPUT_BYTES as u64 {
+        return Err(AppError::new("error.image_too_large"));
+    }
     std::fs::read(path)
         .map_err(|e| err_detail("error.image_read", format!("{}: {e}", path.display())))
 }

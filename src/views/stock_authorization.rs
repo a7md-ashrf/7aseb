@@ -33,7 +33,7 @@ pub fn StockAuthorizationPage() -> Element {
     let cashiers = use_resource(move || async move {
         let actor = state.actor();
         tokio::task::spawn_blocking(move || {
-            let Some(actor) = actor else {
+            let (Some(actor), true) = (actor, is_admin) else {
                 return Ok(Vec::new());
             };
             users::list(&actor, &services().db)

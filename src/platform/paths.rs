@@ -86,6 +86,7 @@ impl Paths {
 }
 
 pub(crate) fn create_private_dir(path: &Path) -> AppResult<()> {
+    let existed = path.exists();
     std::fs::create_dir_all(path).map_err(|e| {
         err_detail(
             "error.create_data_dir",
@@ -93,7 +94,7 @@ pub(crate) fn create_private_dir(path: &Path) -> AppResult<()> {
         )
     })?;
     #[cfg(unix)]
-    {
+    if !existed {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
     }

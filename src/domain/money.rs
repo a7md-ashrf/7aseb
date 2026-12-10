@@ -98,9 +98,9 @@ impl From<Money> for i64 {
 /// The unit of the POS is the Egyptian pound; sub-pound remainders are never
 /// shown to the user. Financial write paths keep stored amounts whole.
 pub fn format_minor(minor: i64) -> String {
-    let negative = minor < 0;
     let abs = minor.unsigned_abs();
     let whole = (abs + 50) / 100;
+    let negative = minor < 0 && whole > 0;
     let whole_str = whole.to_string();
     let mut grouped = String::new();
     for (idx, ch) in whole_str.chars().rev().enumerate() {
@@ -204,6 +204,7 @@ mod tests {
         assert_eq!(format_minor(123456), "1,235");
         assert_eq!(format_minor(100), "1");
         assert_eq!(format_minor(-250), "-3");
+        assert_eq!(format_minor(-1), "0");
     }
 
     #[test]

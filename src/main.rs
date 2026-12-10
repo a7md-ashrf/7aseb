@@ -41,6 +41,7 @@ fn main() {
                 .set_description(&message)
                 .set_level(rfd::MessageLevel::Error)
                 .show();
+            std::process::exit(1);
         }
     }
 }

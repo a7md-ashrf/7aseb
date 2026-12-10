@@ -10,7 +10,7 @@ windows
 
 .env
 
-
+.agents
 .opencode
 
 # Local SQLite database, WAL/SHM sidecars and runtime data

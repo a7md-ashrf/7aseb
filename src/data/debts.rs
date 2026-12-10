@@ -55,18 +55,19 @@ pub fn list_customers(conn: &Connection, query: &str) -> AppResult<Vec<DebtCusto
     let mut stmt = conn
         .prepare(
             "SELECT id, linked_user_id, name, normalized_name, note, merged_into_id
-             FROM debt_customers ORDER BY name LIMIT 500",
+             FROM debt_customers
+             WHERE merged_into_id IS NULL
+               AND (?1 = '' OR normalized_name LIKE ?2 ESCAPE '\\')
+             ORDER BY name LIMIT 500",
         )
         .map_err(AppError::from)?;
-    let rows = stmt.query_map([], map_customer).map_err(AppError::from)?;
-    let mut result = Vec::new();
-    for row in rows {
-        let customer = row.map_err(AppError::from)?;
-        if normalized.is_empty() || customer.normalized_name.contains(&normalized) {
-            result.push(customer);
-        }
-    }
-    Ok(result)
+    let rows = stmt
+        .query_map(
+            params![normalized, crate::domain::text::like_contains(&normalized)],
+            map_customer,
+        )
+        .map_err(AppError::from)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
 
 pub fn create_customer(
@@ -111,7 +112,7 @@ pub fn list_customers_with_balance(
              SELECT c.id, c.linked_user_id, c.name, c.normalized_name, c.note,
                     c.merged_into_id, COALESCE(SUM(d.outstanding_minor), 0)
              FROM debt_customers c
-             LEFT JOIN members m ON m.id = c.id
+             LEFT JOIN members m ON m.root = c.id
              LEFT JOIN debts d ON d.customer_id = m.id
              WHERE c.merged_into_id IS NULL
              GROUP BY c.id ORDER BY c.name LIMIT 500",

@@ -107,7 +107,7 @@ pub fn SellPage() -> Element {
     let mut credit_note = use_signal(String::new);
     let mut credit_operation =
         use_signal(|| format!("credit-{}", crate::platform::clock::now_ms()));
-    let credit_customers = use_resource(move || async move {
+    let mut credit_customers = use_resource(move || async move {
         let actor = state.actor();
         tokio::task::spawn_blocking(move || {
             let Some(actor) = actor else {
@@ -123,7 +123,7 @@ pub fn SellPage() -> Element {
             ))
         })
     });
-    let debtor_users = use_resource(move || async move {
+    let mut debtor_users = use_resource(move || async move {
         let actor = state.actor();
         tokio::task::spawn_blocking(move || {
             let Some(actor) = actor else {
@@ -152,13 +152,14 @@ pub fn SellPage() -> Element {
             resolve_sale_items(&db, &text_for_task, selected_category)
         })
         .await;
-        match result {
+        let value = match result {
             Ok(value) => value,
             Err(error) => Err(crate::domain::errors::err_detail(
                 "error.database",
                 error.to_string(),
             )),
-        }
+        };
+        (text, selected_category, value)
     });
 
     let cart = state.cart.read().clone();
@@ -170,6 +171,16 @@ pub fn SellPage() -> Element {
         .map(|amount| amount.minor())
         .unwrap_or(0);
     let credit_remaining_preview = priced.total_minor.saturating_sub(credit_deposit_preview);
+    let current_query = query.read().clone();
+    let current_category = *category.read();
+    let visible_results = match results() {
+        Some((text, selected_category, value))
+            if text == current_query && selected_category == current_category =>
+        {
+            Some(value)
+        }
+        _ => None,
+    };
 
     let mut add_selected = move || {
         // Barcode scanners type and send Enter within milliseconds, faster
@@ -229,11 +240,10 @@ pub fn SellPage() -> Element {
                 return;
             }
             let current = *selected.read();
-            let pos = order.iter().position(|&i| i == current).unwrap_or(0);
-            let next_pos = if event.key() == Key::ArrowDown {
-                (pos + 1).min(order.len() - 1)
-            } else {
-                pos.saturating_sub(1)
+            let next_pos = match order.iter().position(|&i| i == current) {
+                Some(pos) if event.key() == Key::ArrowDown => (pos + 1).min(order.len() - 1),
+                Some(pos) => pos.saturating_sub(1),
+                None => 0,
             };
             selected.set(order[next_pos]);
         }
@@ -419,6 +429,8 @@ pub fn SellPage() -> Element {
                         receipt.set(Some(detail));
                         credit_operation
                             .set(format!("credit-{}", crate::platform::clock::now_ms()));
+                        credit_customers.restart();
+                        debtor_users.restart();
                         results.restart();
                         focus_search();
                         if settings_now.receipt_print_automatically {
@@ -476,6 +488,14 @@ pub fn SellPage() -> Element {
                             notices.set(Vec::new());
                             show_payment.set(true);
                             cash_received.set(crate::domain::money::format_minor(total));
+                            credit_customer_id.set(None);
+                            credit_customer_name.set(String::new());
+                            credit_user_id.set(None);
+                            credit_deposit.set(String::new());
+                            credit_deposit_method.set(PaymentMethod::Cash);
+                            credit_cash_received.set(String::new());
+                            credit_due.set(String::new());
+                            credit_note.set(String::new());
                             payment_method.set(PaymentMethod::Cash);
                             payment_error.set(None);
                         }
@@ -566,7 +586,7 @@ pub fn SellPage() -> Element {
                         }
                     }
 
-                    match results() {
+                    match visible_results {
                         None => rsx! {
                             Spinner { label: Some(tr("loading").to_string()) }
                         },
