@@ -200,6 +200,24 @@ pub fn browse_for_sale(db: &Db, category_id: Option<i64>, limit: i64) -> AppResu
 }
 
 pub fn create_product(actor: &Actor, db: &Db, new: NewProduct) -> AppResult<Product> {
+    create_product_inner(actor, db, new, None)
+}
+
+pub fn create_product_funded(
+    actor: &Actor,
+    db: &Db,
+    new: NewProduct,
+    payments: &[crate::domain::treasury::PurchasePayment],
+) -> AppResult<Product> {
+    create_product_inner(actor, db, new, Some(payments))
+}
+
+fn create_product_inner(
+    actor: &Actor,
+    db: &Db,
+    new: NewProduct,
+    payments: Option<&[crate::domain::treasury::PurchasePayment]>,
+) -> AppResult<Product> {
     let new = new.validate()?;
     let now = now_ms();
     let id = db.txn(|tx| {
@@ -244,17 +262,40 @@ pub fn create_product(actor: &Actor, db: &Db, new: NewProduct) -> AppResult<Prod
             now,
         )?;
         if new.initial_stock > 0 {
-            stock::write_movement(
-                tx,
-                id,
-                new.initial_stock,
-                MovementType::Initial,
-                None,
-                None,
-                actor.user_id,
-                Some("رصيد افتتاحي"),
-                now,
-            )?;
+            match payments {
+                Some(payments) => {
+                    crate::services::purchases::record_purchase(
+                        tx,
+                        actor,
+                        actor.shift_id,
+                        &[crate::domain::treasury::PurchaseLineInput {
+                            product_id: id,
+                            quantity: new.initial_stock,
+                            unit_cost_minor: new.cost_minor,
+                        }],
+                        payments,
+                        Some("Initial stock"),
+                        None,
+                        None,
+                        None,
+                        false,
+                        now,
+                    )?;
+                }
+                None => {
+                    stock::write_movement(
+                        tx,
+                        id,
+                        new.initial_stock,
+                        MovementType::Initial,
+                        None,
+                        None,
+                        actor.user_id,
+                        Some("رصيد افتتاحي"),
+                        now,
+                    )?;
+                }
+            }
         }
         audit::log(
             tx,

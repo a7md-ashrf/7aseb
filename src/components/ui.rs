@@ -250,16 +250,19 @@ pub fn FieldError(#[props(default)] message: Option<String>) -> Element {
 /// How long a toast stays visible before auto-dismissing (milliseconds).
 pub const TOAST_TTL_MS: u64 = 4_000;
 
+pub const GITHUB_PROFILE_URL: &str = "https://www.github.com/a7md-ashrf/a7mdashrf.io";
+pub const GITHUB_PROFILE_LABEL: &str = "www.github.com/a7md-ashrf/a7mdashrf.io";
+
 #[component]
 pub fn PosWatermark() -> Element {
     rsx! {
         a {
             class: "pos-watermark",
-            href: "https://www.github.com/a7md-ashrf/a7mdashrf.io",
+            href: GITHUB_PROFILE_URL,
             target: "_blank",
             rel: "noopener noreferrer",
             dir: "ltr",
-            "www.github.com/a7md-ashrf/a7mdashrf.io"
+            {GITHUB_PROFILE_LABEL}
         }
     }
 }

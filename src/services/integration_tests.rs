@@ -232,12 +232,8 @@ fn stock_authorization_is_multi_use_cashier_bound_and_requires_funds() {
     let second = create_product(&fixture.db, &fixture.actor, 500, 0);
     let cashier = create_cashier(&fixture, "sara", SECOND_USER_PASSWORD);
     let admin = fixture.actor;
-    crate::services::treasury::initialize(
-        &admin,
-        &fixture.db,
-        &[(crate::domain::treasury::TreasuryMethod::Cash, 10_000)],
-    )
-    .expect("initialize treasury");
+    crate::services::treasury::initialize(&admin, &fixture.db, 10_000)
+        .expect("initialize treasury");
     let expires = crate::platform::clock::now_ms() + 60_000;
     let generated = crate::services::stock_authorization::generate(
         &admin,
@@ -273,8 +269,7 @@ fn stock_authorization_is_multi_use_cashier_bound_and_requires_funds() {
             },
         ],
         &[crate::domain::treasury::PurchasePayment {
-            source_kind: crate::domain::treasury::PurchaseSourceKind::PosComponent,
-            method: crate::domain::treasury::TreasuryMethod::Cash,
+            source_kind: crate::domain::treasury::PurchaseSourceKind::PosCash,
             amount_minor: 4_000,
         }],
     )
@@ -306,8 +301,7 @@ fn stock_authorization_is_multi_use_cashier_bound_and_requires_funds() {
             unit_cost_minor: 1_000,
         }],
         &[crate::domain::treasury::PurchasePayment {
-            source_kind: crate::domain::treasury::PurchaseSourceKind::PosComponent,
-            method: crate::domain::treasury::TreasuryMethod::Cash,
+            source_kind: crate::domain::treasury::PurchaseSourceKind::PosCash,
             amount_minor: 1_000,
         }],
     )
@@ -325,8 +319,7 @@ fn stock_authorization_is_multi_use_cashier_bound_and_requires_funds() {
             unit_cost_minor: 1_000,
         }],
         &[crate::domain::treasury::PurchasePayment {
-            source_kind: crate::domain::treasury::PurchaseSourceKind::PosComponent,
-            method: crate::domain::treasury::TreasuryMethod::Cash,
+            source_kind: crate::domain::treasury::PurchaseSourceKind::PosCash,
             amount_minor: 1_000,
         }],
     )
@@ -414,12 +407,7 @@ fn product_deletion_preserves_sale_and_stock_history_and_blocks_returns() {
 fn split_funded_restock_updates_treasury_cost_and_shift_cash() {
     let fixture = setup();
     let product = create_product(&fixture.db, &fixture.actor, 2_000, 0);
-    crate::services::treasury::initialize(
-        &fixture.actor,
-        &fixture.db,
-        &[(crate::domain::treasury::TreasuryMethod::Cash, 5_000)],
-    )
-    .unwrap();
+    crate::services::treasury::initialize(&fixture.actor, &fixture.db, 5_000).unwrap();
     let purchase_id = crate::services::purchases::restock(
         &fixture.actor,
         &fixture.db,
@@ -430,13 +418,11 @@ fn split_funded_restock_updates_treasury_cost_and_shift_cash() {
         }],
         &[
             crate::domain::treasury::PurchasePayment {
-                source_kind: crate::domain::treasury::PurchaseSourceKind::PosComponent,
-                method: crate::domain::treasury::TreasuryMethod::Cash,
+                source_kind: crate::domain::treasury::PurchaseSourceKind::PosCash,
                 amount_minor: 1_000,
             },
             crate::domain::treasury::PurchasePayment {
                 source_kind: crate::domain::treasury::PurchaseSourceKind::External,
-                method: crate::domain::treasury::TreasuryMethod::Bank,
                 amount_minor: 2_000,
             },
         ],
@@ -449,7 +435,7 @@ fn split_funded_restock_updates_treasury_cost_and_shift_cash() {
     assert_eq!(updated.stock_qty, 2);
     assert_eq!(updated.cost_minor, 1_500);
     let summary = crate::services::treasury::summary(&fixture.actor, &fixture.db).unwrap();
-    assert_eq!(summary.cash_minor, 4_000);
+    assert_eq!(summary.total_minor(), 4_000);
     let conn = fixture.db.lock().unwrap();
     let shift = crate::data::shifts::current_open(&conn).unwrap().unwrap();
     assert_eq!(

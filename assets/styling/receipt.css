@@ -15,6 +15,21 @@
   margin: 0 auto;
 }
 
+.receipt-watermark {
+  margin-top: 3mm;
+  padding-top: 2mm;
+  border-top: 1px dashed #9aa1bd;
+  text-align: center;
+  font-size: 8px;
+  opacity: 0.7;
+  overflow-wrap: anywhere;
+}
+
+.receipt-watermark a {
+  color: inherit;
+  text-decoration: none;
+}
+
 @media print {
   @page {
     size: 80mm auto;
@@ -35,22 +50,15 @@
   }
 
   .receipt-print-area,
-  .receipt-print-area *,
-  .pos-watermark,
-  .pos-watermark * {
+  .receipt-print-area * {
     visibility: visible !important;
   }
 
-  .pos-watermark {
-    position: fixed;
-    inset-block-end: 2mm;
-    inset-inline-end: 2mm;
-    max-width: 64mm;
-    color: #000;
+  .receipt-watermark {
+    margin-top: 2mm;
+    padding-top: 1.5mm;
     font-size: 6pt;
-    opacity: 0.55;
-    overflow-wrap: anywhere;
-    text-decoration: none;
+    opacity: 0.8;
   }
 
   .receipt-print-area {

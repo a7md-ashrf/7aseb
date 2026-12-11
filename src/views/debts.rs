@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::app::AppState;
+use crate::components::receipt::ReceiptWatermark;
 use crate::components::ui::{Badge, EmptyState, FieldError, PageHeader, SectionCard, Spinner};
 use crate::domain::debt::{DebtFilter, DebtStatus};
 use crate::domain::money::format_minor;
@@ -429,6 +430,7 @@ pub fn DebtDetailPage(debt_id: i64) -> Element {
                                     span { "{tr(\"date_time\")}" }
                                     strong { dir: "ltr", "{format_datetime(paid_at)}" }
                                 }
+                                ReceiptWatermark {}
                             }
                             div { class: "row end gap-sm no-print",
                                 button {

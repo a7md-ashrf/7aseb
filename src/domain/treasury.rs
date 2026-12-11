@@ -1,74 +1,11 @@
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum TreasuryMethod {
-    Cash,
-    Card,
-    Bank,
-    Wallet,
-}
-
-impl TreasuryMethod {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Cash => "cash",
-            Self::Card => "card",
-            Self::Bank => "bank",
-            Self::Wallet => "wallet",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "cash" => Some(Self::Cash),
-            "card" => Some(Self::Card),
-            "bank" => Some(Self::Bank),
-            "wallet" => Some(Self::Wallet),
-            _ => None,
-        }
-    }
-
-    pub fn label_key(self) -> &'static str {
-        match self {
-            Self::Cash => "cash",
-            Self::Card => "card",
-            Self::Bank => "bank",
-            Self::Wallet => "wallet",
-        }
-    }
-
-    pub const ALL: [Self; 4] = [Self::Cash, Self::Card, Self::Bank, Self::Wallet];
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TreasurySummary {
-    pub cash_minor: i64,
-    pub card_minor: i64,
-    pub bank_minor: i64,
-    pub wallet_minor: i64,
+    pub total_minor: i64,
 }
 
 impl TreasurySummary {
     pub fn total_minor(&self) -> i64 {
-        let mut total = 0i64;
-        for value in [
-            self.cash_minor,
-            self.card_minor,
-            self.bank_minor,
-            self.wallet_minor,
-        ] {
-            total = total.saturating_add(value);
-        }
-        total
-    }
-
-    pub fn balance(&self, method: TreasuryMethod) -> i64 {
-        match method {
-            TreasuryMethod::Cash => self.cash_minor,
-            TreasuryMethod::Card => self.card_minor,
-            TreasuryMethod::Bank => self.bank_minor,
-            TreasuryMethod::Wallet => self.wallet_minor,
-        }
+        self.total_minor
     }
 }
 
@@ -113,7 +50,6 @@ impl TreasuryEntryType {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreasuryEntry {
     pub id: i64,
-    pub method: TreasuryMethod,
     pub delta_minor: i64,
     pub balance_after_minor: i64,
     pub entry_type: TreasuryEntryType,
@@ -125,21 +61,21 @@ pub struct TreasuryEntry {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PurchaseSourceKind {
-    PosComponent,
+    PosCash,
     External,
 }
 
 impl PurchaseSourceKind {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::PosComponent => "pos_component",
+            Self::PosCash => "pos_cash",
             Self::External => "external",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
-            "pos_component" => Some(Self::PosComponent),
+            "pos_cash" => Some(Self::PosCash),
             "external" => Some(Self::External),
             _ => None,
         }
@@ -149,7 +85,6 @@ impl PurchaseSourceKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PurchasePayment {
     pub source_kind: PurchaseSourceKind,
-    pub method: TreasuryMethod,
     pub amount_minor: i64,
 }
 
@@ -172,7 +107,6 @@ pub struct PurchaseReceiptLine {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PurchaseReceiptPayment {
     pub source_kind: PurchaseSourceKind,
-    pub method: TreasuryMethod,
     pub amount_minor: i64,
 }
 

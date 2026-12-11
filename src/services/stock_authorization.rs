@@ -1,7 +1,7 @@
 use crate::data::db::Db;
 use crate::data::{audit, stock_keys, users};
 use crate::domain::errors::{AppError, AppResult};
-use crate::domain::treasury::{PurchaseLineInput, PurchasePayment, PurchaseSourceKind};
+use crate::domain::treasury::{PurchaseLineInput, PurchasePayment};
 use crate::domain::user::{Actor, Role};
 use crate::platform::clock::now_ms;
 use crate::services::password::{normalize_recovery_code, recovery_code, PasswordHasher};
@@ -95,21 +95,11 @@ pub fn consume(
     db: &Db,
     hasher: &PasswordHasher,
     code: &str,
-    reason: &str,
+    _reason: &str,
     lines: &[PurchaseLineInput],
     payments: &[PurchasePayment],
 ) -> AppResult<StockKeyConsumption> {
-    let reason = reason.trim();
-    if reason.is_empty() {
-        return Err(AppError::new("error.reason_required"));
-    }
     if lines.is_empty() || payments.is_empty() {
-        return Err(AppError::new("error.purchase_invalid"));
-    }
-    if payments
-        .iter()
-        .any(|payment| payment.source_kind != PurchaseSourceKind::PosComponent)
-    {
         return Err(AppError::new("error.purchase_invalid"));
     }
     let now = now_ms();
@@ -163,7 +153,7 @@ pub fn consume(
             lines,
             payments,
             None,
-            Some(reason),
+            None,
             Some(key.id),
             Some(&use_batch),
             true,
@@ -201,8 +191,7 @@ pub fn consume(
             Some(serde_json::json!({
                 "lines": summary_lines.clone(),
                 "total_quantity": total_quantity,
-                "shift_id": shift_id,
-                "reason": reason
+                "shift_id": shift_id
             })),
             actor.shift_id,
             now,

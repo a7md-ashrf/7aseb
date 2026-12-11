@@ -52,8 +52,7 @@ pub fn open(conn: &Connection, user_id: i64, now: i64) -> AppResult<i64> {
     if current_open(conn)?.is_some() {
         return Err(AppError::new("auth.active_shift"));
     }
-    let cash_snapshot =
-        crate::data::treasury::balance(conn, crate::domain::treasury::TreasuryMethod::Cash)?;
+    let cash_snapshot = crate::data::treasury::balance(conn)?;
     conn.execute(
         "INSERT INTO shifts(user_id, started_at, is_open, opening_float_minor,
              opening_cash_snapshot_minor, last_activity_at)

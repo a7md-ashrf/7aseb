@@ -260,10 +260,9 @@ pub(crate) fn create_for_sale(
             now,
             None,
         )?;
-        if let Some(treasury_method) = method.and_then(crate::services::treasury::payment_method) {
+        if method.is_some() {
             crate::data::treasury::post(
                 tx,
-                treasury_method,
                 deposit,
                 crate::domain::treasury::TreasuryEntryType::DebtCollection,
                 Some(shift_id),
@@ -376,10 +375,9 @@ pub fn pay(
             now,
             Some(client_operation_id.trim()),
         )?;
-        if let Some(treasury_method) = crate::services::treasury::payment_method(method) {
+        {
             crate::data::treasury::post(
                 tx,
-                treasury_method,
                 amount_minor,
                 crate::domain::treasury::TreasuryEntryType::DebtCollection,
                 Some(shift_id),
@@ -469,10 +467,9 @@ pub(crate) fn apply_credit_return(
             monetary,
             None,
         )?;
-        if let Some(treasury_method) = crate::services::treasury::payment_method(method) {
+        {
             crate::data::treasury::post(
                 tx,
-                treasury_method,
                 -monetary,
                 crate::domain::treasury::TreasuryEntryType::Refund,
                 Some(actor.require_shift()?),

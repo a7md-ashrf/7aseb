@@ -75,6 +75,21 @@ pub fn ReceiptView(data: ReceiptData, #[props(default)] print_area: bool) -> Ele
 }
 
 #[component]
+pub fn ReceiptWatermark() -> Element {
+    rsx! {
+        div { class: "receipt-watermark",
+            a {
+                href: crate::components::ui::GITHUB_PROFILE_URL,
+                target: "_blank",
+                rel: "noopener noreferrer",
+                dir: "ltr",
+                {crate::components::ui::GITHUB_PROFILE_LABEL}
+            }
+        }
+    }
+}
+
+#[component]
 fn SaleReceipt(detail: SaleDetail, settings: crate::domain::settings::Settings) -> Element {
     let state = use_context::<AppState>();
     let lang = state.lang();
@@ -186,6 +201,7 @@ fn SaleReceipt(detail: SaleDetail, settings: crate::domain::settings::Settings) 
                 }
             }
         }
+        ReceiptWatermark {}
     }
 }
 
@@ -282,6 +298,7 @@ fn RefundReceipt(detail: ReturnDetail, settings: crate::domain::settings::Settin
                 }
             }
         }
+        ReceiptWatermark {}
     }
 }
 
@@ -357,8 +374,7 @@ pub fn PurchaseReceiptModal(
                     for payment in data.payments.iter() {
                         div {
                             span {
-                                "{t(payment.method.label_key())} · "
-                                if payment.source_kind == crate::domain::treasury::PurchaseSourceKind::PosComponent {
+                                if payment.source_kind == crate::domain::treasury::PurchaseSourceKind::PosCash {
                                     "{t(\"pos_source\")}"
                                 } else {
                                     "{t(\"external_source\")}"
@@ -371,6 +387,7 @@ pub fn PurchaseReceiptModal(
                         div { span { "{t(\"note\")}" } strong { "{note}" } }
                     }
                 }
+                ReceiptWatermark {}
             }
         }
     }

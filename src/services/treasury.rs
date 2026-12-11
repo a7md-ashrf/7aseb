@@ -1,51 +1,42 @@
 use crate::data::db::Db;
 use crate::data::{audit, treasury};
 use crate::domain::errors::{AppError, AppResult};
-use crate::domain::treasury::{TreasuryEntry, TreasuryEntryType, TreasuryMethod, TreasurySummary};
+use crate::domain::treasury::{TreasuryEntry, TreasuryEntryType};
 use crate::domain::user::Actor;
 use crate::platform::clock::now_ms;
 
-pub fn payment_method(method: crate::domain::sale::PaymentMethod) -> Option<TreasuryMethod> {
-    match method {
-        crate::domain::sale::PaymentMethod::Cash => Some(TreasuryMethod::Cash),
-        crate::domain::sale::PaymentMethod::Card => Some(TreasuryMethod::Card),
-        crate::domain::sale::PaymentMethod::Credit => None,
-    }
-}
-
-pub fn summary(actor: &Actor, db: &Db) -> AppResult<TreasurySummary> {
+pub fn summary(actor: &Actor, db: &Db) -> AppResult<crate::domain::treasury::TreasurySummary> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    treasury::summary(&conn)
+    Ok(crate::domain::treasury::TreasurySummary {
+        total_minor: treasury::balance(&conn)?,
+    })
 }
 
-pub fn initialize(actor: &Actor, db: &Db, amounts: &[(TreasuryMethod, i64)]) -> AppResult<()> {
+pub fn initialize(actor: &Actor, db: &Db, amount_minor: i64) -> AppResult<()> {
+    if amount_minor < 0 {
+        return Err(AppError::new("error.negative_value"));
+    }
     let now = now_ms();
     db.txn(|tx| {
         crate::services::users::require_admin(tx, actor)?;
         if treasury::initialized(tx)? {
             return Err(AppError::new("error.already_initialized"));
         }
-        for (method, amount) in amounts {
-            if *amount < 0 {
-                return Err(AppError::new("error.negative_value"));
-            }
-            if *amount > 0 {
-                treasury::post(
-                    tx,
-                    *method,
-                    *amount,
-                    TreasuryEntryType::Initial,
-                    actor.shift_id,
-                    Some(actor.user_id),
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some("Initial POS treasury"),
-                    now,
-                )?;
-            }
+        if amount_minor > 0 {
+            treasury::post(
+                tx,
+                amount_minor,
+                TreasuryEntryType::Initial,
+                actor.shift_id,
+                Some(actor.user_id),
+                None,
+                None,
+                None,
+                None,
+                Some("Initial POS treasury"),
+                now,
+            )?;
         }
         treasury::mark_initialized(tx)?;
         audit::log(
@@ -54,11 +45,7 @@ pub fn initialize(actor: &Actor, db: &Db, amounts: &[(TreasuryMethod, i64)]) -> 
             "treasury_initialized",
             "treasury",
             None,
-            Some(serde_json::json!({
-                "amounts": amounts.iter().map(|(method, amount)| {
-                    serde_json::json!({"method": method.as_str(), "amount_minor": amount})
-                }).collect::<Vec<_>>()
-            })),
+            Some(serde_json::json!({"amount_minor": amount_minor})),
             actor.shift_id,
             now,
         )?;
@@ -66,14 +53,7 @@ pub fn initialize(actor: &Actor, db: &Db, amounts: &[(TreasuryMethod, i64)]) -> 
     })
 }
 
-fn change(
-    actor: &Actor,
-    db: &Db,
-    method: TreasuryMethod,
-    amount_minor: i64,
-    deposit: bool,
-    reason: &str,
-) -> AppResult<()> {
+fn change(actor: &Actor, db: &Db, amount_minor: i64, deposit: bool, reason: &str) -> AppResult<()> {
     if amount_minor <= 0 {
         return Err(AppError::new("error.invalid_amount"));
     }
@@ -87,7 +67,6 @@ fn change(
         let delta = if deposit { amount_minor } else { -amount_minor };
         treasury::post(
             tx,
-            method,
             delta,
             if deposit {
                 TreasuryEntryType::AdminDeposit
@@ -112,7 +91,7 @@ fn change(
                 "treasury_withdrawal"
             },
             "treasury",
-            Some(method.as_str()),
+            None,
             Some(serde_json::json!({"amount_minor": amount_minor, "reason": reason})),
             actor.shift_id,
             now,
@@ -121,24 +100,12 @@ fn change(
     })
 }
 
-pub fn deposit(
-    actor: &Actor,
-    db: &Db,
-    method: TreasuryMethod,
-    amount_minor: i64,
-    reason: &str,
-) -> AppResult<()> {
-    change(actor, db, method, amount_minor, true, reason)
+pub fn deposit(actor: &Actor, db: &Db, amount_minor: i64, reason: &str) -> AppResult<()> {
+    change(actor, db, amount_minor, true, reason)
 }
 
-pub fn withdraw(
-    actor: &Actor,
-    db: &Db,
-    method: TreasuryMethod,
-    amount_minor: i64,
-    reason: &str,
-) -> AppResult<()> {
-    change(actor, db, method, amount_minor, false, reason)
+pub fn withdraw(actor: &Actor, db: &Db, amount_minor: i64, reason: &str) -> AppResult<()> {
+    change(actor, db, amount_minor, false, reason)
 }
 
 pub fn ledger(actor: &Actor, db: &Db, limit: i64) -> AppResult<Vec<TreasuryEntry>> {

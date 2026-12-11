@@ -28,11 +28,8 @@ pub fn StockAuthorizationPage() -> Element {
 
     let mut key_code = use_signal(String::new);
     let mut stock_lines = use_signal(|| vec![(String::new(), "1".to_string(), "1".to_string())]);
-    let mut reason = use_signal(String::new);
-    let mut pay_cash = use_signal(String::new);
-    let mut pay_card = use_signal(String::new);
-    let mut pay_bank = use_signal(String::new);
-    let mut pay_wallet = use_signal(String::new);
+    let reason = use_signal(String::new);
+    let mut pay_external = use_signal(|| false);
     let mut consume_error = use_signal(|| Option::<String>::None);
     let mut consume_ok = use_signal(|| Option::<String>::None);
     let mut purchase_receipt =
@@ -193,47 +190,22 @@ pub fn StockAuthorizationPage() -> Element {
             consume_error.set(Some(tr("select_product")));
             return;
         }
-        let mut payments = Vec::new();
-        for (method, value) in [
-            (
-                crate::domain::treasury::TreasuryMethod::Cash,
-                pay_cash.read().clone(),
-            ),
-            (
-                crate::domain::treasury::TreasuryMethod::Card,
-                pay_card.read().clone(),
-            ),
-            (
-                crate::domain::treasury::TreasuryMethod::Bank,
-                pay_bank.read().clone(),
-            ),
-            (
-                crate::domain::treasury::TreasuryMethod::Wallet,
-                pay_wallet.read().clone(),
-            ),
-        ] {
-            if value.trim().is_empty() {
-                continue;
-            }
-            let Some(amount) =
-                crate::domain::money::parse_amount(&value).map(|value| value.minor())
-            else {
-                consume_error.set(Some(tr("error.invalid_amount")));
-                return;
-            };
-            if amount <= 0 {
-                continue;
-            }
-            payments.push(crate::domain::treasury::PurchasePayment {
-                source_kind: crate::domain::treasury::PurchaseSourceKind::PosComponent,
-                method,
-                amount_minor: amount,
-            });
-        }
-        if payments.is_empty() {
-            consume_error.set(Some(tr("purchase_payment_required")));
+        let Some(total) = parsed.iter().try_fold(0i64, |total, line| {
+            line.quantity
+                .checked_mul(line.unit_cost_minor)
+                .and_then(|value| total.checked_add(value))
+        }) else {
+            consume_error.set(Some(tr("error.numeric_overflow")));
             return;
-        }
+        };
+        let payments = vec![crate::domain::treasury::PurchasePayment {
+            source_kind: if *pay_external.read() {
+                crate::domain::treasury::PurchaseSourceKind::External
+            } else {
+                crate::domain::treasury::PurchaseSourceKind::PosCash
+            },
+            amount_minor: total,
+        }];
         let code = key_code.read().clone();
         let reason_text = reason.read().clone();
         match stock_authorization::consume(
@@ -260,11 +232,6 @@ pub fn StockAuthorizationPage() -> Element {
                 }
                 key_code.set(String::new());
                 stock_lines.set(vec![(String::new(), "1".to_string(), "1".to_string())]);
-                reason.set(String::new());
-                pay_cash.set(String::new());
-                pay_card.set(String::new());
-                pay_bank.set(String::new());
-                pay_wallet.set(String::new());
                 consume_error.set(None);
                 refresh += 1;
             }
@@ -355,31 +322,13 @@ pub fn StockAuthorizationPage() -> Element {
                                 "{tr(\"add_line\")}"
                             }
                         }
-                        div { class: "span-2 form-grid",
-                            label { class: "field",
-                                span { "{tr(\"cash\")}" }
-                                input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_cash}", oninput: move |event| pay_cash.set(event.value()) }
-                            }
-                            label { class: "field",
-                                span { "{tr(\"card\")}" }
-                                input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_card}", oninput: move |event| pay_card.set(event.value()) }
-                            }
-                            label { class: "field",
-                                span { "{tr(\"bank\")}" }
-                                input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_bank}", oninput: move |event| pay_bank.set(event.value()) }
-                            }
-                            label { class: "field",
-                                span { "{tr(\"wallet\")}" }
-                                input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_wallet}", oninput: move |event| pay_wallet.set(event.value()) }
-                            }
-                        }
-                        label { class: "field",
-                            span { "{tr(\"reason\")}" }
+                        label { class: "check-row span-2",
                             input {
-                                r#type: "text",
-                                value: "{reason}",
-                                oninput: move |event| reason.set(event.value()),
+                                r#type: "checkbox",
+                                checked: *pay_external.read(),
+                                onchange: move |event| pay_external.set(event.checked()),
                             }
+                            span { "{tr(\"paid_by_external_cash\")}" }
                         }
                     }
                     if let Some(name) = consume_ok.read().clone() {

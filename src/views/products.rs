@@ -544,7 +544,16 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
     });
     let mut error = use_signal(|| Option::<String>::None);
     let mut busy = use_signal(|| false);
+    let mut pay_external = use_signal(|| false);
     let current_category_id = existing.as_ref().and_then(|product| product.category_id);
+    let initial_stock_preview = parse_non_negative_int(&draft.read().initial_stock).unwrap_or(0);
+    let cost_preview = parse_optional_non_negative_amount(&draft.read().cost)
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+    let initial_cost_total = initial_stock_preview
+        .checked_mul(cost_preview)
+        .unwrap_or(i64::MAX);
     let categories: Vec<_> =
         use_hook(|| catalog::list_categories(&services().db, true).unwrap_or_default())
             .into_iter()
@@ -624,6 +633,25 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                 return;
             }
         };
+        let initial_payments = if product_id.is_none() && initial_stock > 0 && cost_minor > 0 {
+            let total = match initial_stock.checked_mul(cost_minor) {
+                Some(total) => total,
+                None => {
+                    error.set(Some(tr("error.numeric_overflow").to_string()));
+                    return;
+                }
+            };
+            vec![crate::domain::treasury::PurchasePayment {
+                source_kind: if *pay_external.read() {
+                    crate::domain::treasury::PurchaseSourceKind::External
+                } else {
+                    crate::domain::treasury::PurchaseSourceKind::PosCash
+                },
+                amount_minor: total,
+            }]
+        } else {
+            Vec::new()
+        };
         busy.set(true);
         if let Some(id) = product_id {
             let edit = ProductEdit {
@@ -680,7 +708,12 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                 reorder_level,
                 is_active: value.is_active,
             };
-            match catalog::create_product(&actor, &services().db, new) {
+            let created = if initial_stock > 0 && cost_minor > 0 {
+                catalog::create_product_funded(&actor, &services().db, new, &initial_payments)
+            } else {
+                catalog::create_product(&actor, &services().db, new)
+            };
+            match created {
                 Ok(product) => {
                     let image_failed = match image_bytes.read().clone() {
                         Some(bytes) => {
@@ -850,6 +883,22 @@ pub fn ProductFormPage(#[props(default)] product_id: Option<i64>) -> Element {
                                     oninput: move |event| draft.with_mut(|draft| draft.initial_stock = event.value()),
                                 }
                                 span { class: "hint", "{tr(\"initial_stock_hint\")}" }
+                            }
+                            if initial_cost_total > 0 {
+                                div { class: "span-2 form-grid",
+                                    div { class: "span-2 summary-row",
+                                        span { "{tr(\"initial_stock_cost\")}" }
+                                        strong { dir: "ltr", "{crate::domain::money::format_minor(initial_cost_total)} {symbol}" }
+                                    }
+                                    label { class: "check-row span-2",
+                                        input {
+                                            r#type: "checkbox",
+                                            checked: *pay_external.read(),
+                                            onchange: move |event| pay_external.set(event.checked()),
+                                        }
+                                        span { "{tr(\"paid_by_external_cash\")}" }
+                                    }
+                                }
                             }
                         }
                         label { class: "check-row span-2",

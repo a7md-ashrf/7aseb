@@ -2,7 +2,7 @@ use rusqlite::{params, Connection};
 
 use crate::domain::errors::{AppError, AppResult};
 use crate::domain::product::Product;
-use crate::domain::treasury::{PurchaseSourceKind, TreasuryMethod};
+use crate::domain::treasury::PurchaseSourceKind;
 
 #[allow(clippy::too_many_arguments)]
 pub fn insert_purchase(
@@ -74,18 +74,16 @@ pub fn insert_payment(
     conn: &Connection,
     purchase_id: i64,
     source_kind: PurchaseSourceKind,
-    method: TreasuryMethod,
     amount_minor: i64,
     treasury_entry_id: Option<i64>,
 ) -> AppResult<()> {
     conn.execute(
         "INSERT INTO stock_purchase_payments(
-            purchase_id, source_kind, method, amount_minor, treasury_entry_id
-         ) VALUES (?1, ?2, ?3, ?4, ?5)",
+            purchase_id, source_kind, amount_minor, treasury_entry_id
+         ) VALUES (?1, ?2, ?3, ?4)",
         params![
             purchase_id,
             source_kind.as_str(),
-            method.as_str(),
             amount_minor,
             treasury_entry_id
         ],
@@ -100,7 +98,6 @@ pub fn detail(
 ) -> AppResult<crate::domain::treasury::PurchaseReceipt> {
     use crate::domain::treasury::{
         PurchaseReceipt, PurchaseReceiptLine, PurchaseReceiptPayment, PurchaseSourceKind,
-        TreasuryMethod,
     };
     let (total, supplier, note, created_at): (i64, Option<String>, Option<String>, i64) = conn
         .query_row(
@@ -132,22 +129,18 @@ pub fn detail(
         .map_err(AppError::from)?;
     let mut pay_stmt = conn
         .prepare(
-            "SELECT source_kind, method, amount_minor
+            "SELECT source_kind, amount_minor
              FROM stock_purchase_payments WHERE purchase_id = ?1 ORDER BY id",
         )
         .map_err(AppError::from)?;
     let payments = pay_stmt
         .query_map([purchase_id], |row| {
             let source: String = row.get(0)?;
-            let method: String = row.get(1)?;
             Ok(PurchaseReceiptPayment {
                 source_kind: PurchaseSourceKind::parse(&source).ok_or_else(|| {
                     rusqlite::Error::InvalidColumnType(0, source, rusqlite::types::Type::Text)
                 })?,
-                method: TreasuryMethod::parse(&method).ok_or_else(|| {
-                    rusqlite::Error::InvalidColumnType(1, method, rusqlite::types::Type::Text)
-                })?,
-                amount_minor: row.get(2)?,
+                amount_minor: row.get(1)?,
             })
         })
         .map_err(AppError::from)?

@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::app::AppState;
+use crate::components::receipt::ReceiptWatermark;
 use crate::components::ui::{
     ConfirmDialog, EmptyState, FieldError, PageHeader, SectionCard, Spinner,
 };
@@ -323,6 +324,7 @@ pub fn CustomerDetailPage(customer_id: i64) -> Element {
                                 }
                             }
                         }
+                        ReceiptWatermark {}
                     }
                     div { class: "row gap-sm",
                         button {

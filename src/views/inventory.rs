@@ -44,7 +44,7 @@ pub fn InventoryPage() -> Element {
     let mut pay_bank = use_signal(String::new);
     let mut pay_wallet = use_signal(String::new);
     let mut external_amount = use_signal(String::new);
-    let mut external_method = use_signal(|| crate::domain::treasury::TreasuryMethod::Cash);
+    let mut pay_external = use_signal(|| false);
     let mut show_repair = use_signal(|| false);
     let mut error = use_signal(|| Option::<String>::None);
     let mut movement_target = use_signal(|| Option::<Product>::None);
@@ -189,12 +189,14 @@ pub fn InventoryPage() -> Element {
             return;
         };
         let reason = adjust_reason.read().trim().to_string();
-        if reason.is_empty() {
+        let raw = adjust_value.read().trim().to_string();
+        let parsed = raw.parse::<i64>();
+        let positive_purchase = *adjust_mode.read() == AdjustMode::Delta
+            && parsed.as_ref().map(|value| *value > 0).unwrap_or(false);
+        if reason.is_empty() && !positive_purchase {
             adjust_error.set(Some(tr("adjustment_reason_required").to_string()));
             return;
         }
-        let raw = adjust_value.read().trim().to_string();
-        let parsed = raw.parse::<i64>();
         let result: crate::domain::errors::AppResult<()> = match *adjust_mode.read() {
             AdjustMode::Delta => match parsed {
                 Ok(delta) if delta > 0 => (|| {
@@ -206,57 +208,17 @@ pub fn InventoryPage() -> Element {
                     if unit <= 0 {
                         return Err(crate::domain::errors::AppError::new("error.price_positive"));
                     }
-                    let mut payments = Vec::new();
-                    for (method, value) in [
-                        (
-                            crate::domain::treasury::TreasuryMethod::Cash,
-                            pay_cash.read().clone(),
-                        ),
-                        (
-                            crate::domain::treasury::TreasuryMethod::Card,
-                            pay_card.read().clone(),
-                        ),
-                        (
-                            crate::domain::treasury::TreasuryMethod::Bank,
-                            pay_bank.read().clone(),
-                        ),
-                        (
-                            crate::domain::treasury::TreasuryMethod::Wallet,
-                            pay_wallet.read().clone(),
-                        ),
-                    ] {
-                        if value.trim().is_empty() {
-                            continue;
-                        }
-                        let amount = crate::domain::money::parse_amount(&value)
-                            .map(|value| value.minor())
-                            .ok_or_else(|| {
-                                crate::domain::errors::AppError::new("error.invalid_amount")
-                            })?;
-                        if amount > 0 {
-                            payments.push(crate::domain::treasury::PurchasePayment {
-                                source_kind:
-                                    crate::domain::treasury::PurchaseSourceKind::PosComponent,
-                                method,
-                                amount_minor: amount,
-                            });
-                        }
-                    }
-                    let external = external_amount.read().clone();
-                    if !external.trim().is_empty() {
-                        let amount = crate::domain::money::parse_amount(&external)
-                            .map(|value| value.minor())
-                            .ok_or_else(|| {
-                                crate::domain::errors::AppError::new("error.invalid_amount")
-                            })?;
-                        if amount > 0 {
-                            payments.push(crate::domain::treasury::PurchasePayment {
-                                source_kind: crate::domain::treasury::PurchaseSourceKind::External,
-                                method: *external_method.read(),
-                                amount_minor: amount,
-                            });
-                        }
-                    }
+                    let total = delta.checked_mul(unit).ok_or_else(|| {
+                        crate::domain::errors::AppError::new("error.numeric_overflow")
+                    })?;
+                    let payments = vec![crate::domain::treasury::PurchasePayment {
+                        source_kind: if *pay_external.read() {
+                            crate::domain::treasury::PurchaseSourceKind::External
+                        } else {
+                            crate::domain::treasury::PurchaseSourceKind::PosCash
+                        },
+                        amount_minor: total,
+                    }];
                     crate::services::purchases::restock(
                         &actor,
                         &services().db,
@@ -267,7 +229,7 @@ pub fn InventoryPage() -> Element {
                         }],
                         &payments,
                         None,
-                        Some(&reason),
+                        None,
                     )
                     .map(|id| {
                         if let Ok(receipt) =
@@ -350,6 +312,20 @@ pub fn InventoryPage() -> Element {
             .parse::<i64>()
             .map(|value| value > 0)
             .unwrap_or(false);
+    let restock_total_preview = if adjust_is_purchase {
+        adjust_value
+            .read()
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .and_then(|quantity| {
+                crate::domain::money::parse_amount(&unit_cost.read())
+                    .and_then(|cost| quantity.checked_mul(cost.minor()))
+            })
+            .unwrap_or(0)
+    } else {
+        0
+    };
     let movement_value = movement_target.read().clone();
     let symbol_for_cards = symbol.clone();
     rsx! {
@@ -694,40 +670,32 @@ pub fn InventoryPage() -> Element {
                         span { class: "hint", "-5 / 5" }
                     }
                 }
-                label { class: "field",
-                    span { "{tr(\"reason\")} *" }
-                    textarea {
-                        rows: 2,
-                        value: "{adjust_reason}",
-                        oninput: move |event| adjust_reason.set(event.value()),
+                if !adjust_is_purchase {
+                    label { class: "field",
+                        span { "{tr(\"reason\")} *" }
+                        textarea {
+                            rows: 2,
+                            value: "{adjust_reason}",
+                            oninput: move |event| adjust_reason.set(event.value()),
+                        }
                     }
                 }
                 if adjust_is_purchase {
+                    div { class: "summary-row",
+                        span { "{tr(\"total\")}" }
+                        strong { dir: "ltr", "{crate::domain::money::format_minor(restock_total_preview)}" }
+                    }
                     label { class: "field",
                         span { "{tr(\"unit_cost\")}" }
                         input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{unit_cost}", oninput: move |event| unit_cost.set(event.value()) }
                     }
-                    div { class: "form-grid",
-                        label { class: "field", span { "{tr(\"cash\")}" } input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_cash}", oninput: move |event| pay_cash.set(event.value()) } }
-                        label { class: "field", span { "{tr(\"card\")}" } input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_card}", oninput: move |event| pay_card.set(event.value()) } }
-                        label { class: "field", span { "{tr(\"bank\")}" } input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_bank}", oninput: move |event| pay_bank.set(event.value()) } }
-                        label { class: "field", span { "{tr(\"wallet\")}" } input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_wallet}", oninput: move |event| pay_wallet.set(event.value()) } }
-                    }
-                    div { class: "form-grid",
-                        label { class: "field",
-                            span { "{tr(\"external_payment\")}" }
-                            input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{external_amount}", oninput: move |event| external_amount.set(event.value()) }
+                    label { class: "check-row",
+                        input {
+                            r#type: "checkbox",
+                            checked: *pay_external.read(),
+                            onchange: move |event| pay_external.set(event.checked()),
                         }
-                        label { class: "field",
-                            span { "{tr(\"payment_method\")}" }
-                            select {
-                                value: external_method.read().as_str(),
-                                onchange: move |event| external_method.set(crate::domain::treasury::TreasuryMethod::parse(&event.value()).unwrap_or(crate::domain::treasury::TreasuryMethod::Cash)),
-                                for method in crate::domain::treasury::TreasuryMethod::ALL {
-                                    option { key: "{method.as_str()}", value: "{method.as_str()}", "{tr(method.label_key())}" }
-                                }
-                            }
-                        }
+                        span { "{tr(\"paid_by_external_cash\")}" }
                     }
                 }
                 FieldError { message: adjust_error.read().clone() }

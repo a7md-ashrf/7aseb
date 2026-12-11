@@ -231,10 +231,9 @@ pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<
             },
         )?;
 
-        if let Some(method) = crate::services::treasury::payment_method(request.payment_method) {
+        if request.payment_method != PaymentMethod::Credit {
             crate::data::treasury::post(
                 tx,
-                method,
                 priced.total_minor,
                 crate::domain::treasury::TreasuryEntryType::Sale,
                 Some(shift_id),

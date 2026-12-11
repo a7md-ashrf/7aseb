@@ -122,7 +122,7 @@ pub(crate) fn record_purchase(
         if payment.amount_minor <= 0 {
             return Err(AppError::new("error.purchase_invalid"));
         }
-        if payment.source_kind == PurchaseSourceKind::PosComponent {
+        if payment.source_kind == PurchaseSourceKind::PosCash {
             has_pos = true;
         }
         paid = paid
@@ -204,10 +204,9 @@ pub(crate) fn record_purchase(
     }
 
     for payment in payments {
-        let entry_id = if payment.source_kind == PurchaseSourceKind::PosComponent {
+        let entry_id = if payment.source_kind == PurchaseSourceKind::PosCash {
             Some(treasury::post(
                 tx,
-                payment.method,
                 -payment.amount_minor,
                 TreasuryEntryType::StockPurchase,
                 shift_id,
@@ -226,7 +225,6 @@ pub(crate) fn record_purchase(
             tx,
             purchase_id,
             payment.source_kind,
-            payment.method,
             payment.amount_minor,
             entry_id,
         )?;

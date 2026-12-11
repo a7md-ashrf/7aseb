@@ -255,7 +255,6 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
                 )?;
                 crate::data::treasury::post(
                     tx,
-                    crate::domain::treasury::TreasuryMethod::Cash,
                     -total_minor,
                     crate::domain::treasury::TreasuryEntryType::Refund,
                     Some(shift_id),
@@ -278,7 +277,6 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
                 )?;
                 crate::data::treasury::post(
                     tx,
-                    crate::domain::treasury::TreasuryMethod::Card,
                     -total_minor,
                     crate::domain::treasury::TreasuryEntryType::Refund,
                     Some(shift_id),
