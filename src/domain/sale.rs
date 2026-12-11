@@ -176,7 +176,13 @@ pub fn quote(cart: &Cart, tax: TaxConfig) -> Quote {
         crate::domain::money::div_round_half_up_i128(tax_numerator_sum, denominator * 100)
     };
     let allocated: i128 = tax_parts.iter().map(|(_, units, _)| *units as i128).sum();
-    let mut remaining = invoice_units.saturating_sub(allocated);
+    // A saturated quote is rejected by checkout; never iterate a saturated
+    // remainder one unit at a time.
+    let mut remaining = if has_overflow {
+        0
+    } else {
+        invoice_units.saturating_sub(allocated)
+    };
 
     tax_parts.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
     let count = tax_parts.len();

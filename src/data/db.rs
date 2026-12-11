@@ -219,7 +219,7 @@ fn prepare_connection(conn: &Connection) -> AppResult<()> {
         .map_err(AppError::from)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
-         PRAGMA synchronous = NORMAL;",
+         PRAGMA synchronous = FULL;",
     )
     .map_err(AppError::from)?;
     // WAL is unsupported for :memory: databases; ignore that specific failure.
@@ -401,7 +401,7 @@ fn migrate(conn: &Connection) -> AppResult<()> {
 /// restored/legacy database may contain old inconsistencies that should be
 /// surfaced and repaired, not made invisible.
 pub fn check_app_invariants(conn: &Connection) -> AppResult<Vec<String>> {
-    let checks: [(&str, &str); 17] = [
+    let checks: [(&str, &str); 20] = [
         (
             "refund_exceeds_sale_line",
             "SELECT COUNT(*) FROM sale_items
@@ -509,6 +509,24 @@ pub fn check_app_invariants(conn: &Connection) -> AppResult<Vec<String>> {
             "SELECT COUNT(*) FROM returns r WHERE r.total_minor <>
              COALESCE((SELECT SUM(rs.amount_minor) FROM return_settlements rs
                        WHERE rs.return_id = r.id), 0)",
+        ),
+        (
+            "treasury_balance_mismatch",
+            "SELECT COUNT(*) FROM treasury_balance b WHERE b.balance_minor <>
+             COALESCE((SELECT balance_after_minor FROM treasury_ledger_entries
+                       ORDER BY id DESC LIMIT 1), 0)",
+        ),
+        (
+            "purchase_payment_mismatch",
+            "SELECT COUNT(*) FROM stock_purchases p WHERE p.total_cost_minor <>
+             COALESCE((SELECT SUM(pp.amount_minor) FROM stock_purchase_payments pp
+                       WHERE pp.purchase_id = p.id), 0)",
+        ),
+        (
+            "stock_key_usage_mismatch",
+            "SELECT COUNT(*) FROM stock_authorization_keys k WHERE k.used_count <>
+             COALESCE((SELECT COUNT(DISTINCT u.use_batch) FROM stock_key_usage_lines u
+                       WHERE u.key_id = k.id), 0)",
         ),
     ];
     let mut issues = Vec::new();

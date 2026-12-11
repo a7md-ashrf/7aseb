@@ -101,7 +101,12 @@ pub fn merge_customers(actor: &Actor, db: &Db, source_id: i64, target_id: i64) -
 pub fn list(actor: &Actor, db: &Db, filter: &DebtFilter) -> AppResult<Vec<DebtSummary>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    debts::list(&conn, filter)
+    let current = crate::data::users::verify_actor(&conn, actor)?;
+    let mut filter = filter.clone();
+    if !current.role.is_admin() {
+        filter.created_by = Some(current.id);
+    }
+    debts::list(&conn, &filter)
 }
 
 pub fn detail(actor: &Actor, db: &Db, debt_id: i64) -> AppResult<DebtDetail> {

@@ -117,6 +117,7 @@ pub struct DebtDetail {
 #[derive(Debug, Clone, Default)]
 pub struct DebtFilter {
     pub customer_id: Option<i64>,
+    pub created_by: Option<i64>,
     pub status: Option<DebtStatus>,
     pub from: Option<i64>,
     pub to: Option<i64>,

@@ -498,6 +498,10 @@ pub fn list(conn: &Connection, filter: &DebtFilter) -> AppResult<Vec<DebtSummary
         args.push(customer_id.into());
         sql.push_str(&format!(" AND customer_id = ?{}", args.len()));
     }
+    if let Some(created_by) = filter.created_by {
+        args.push(created_by.into());
+        sql.push_str(&format!(" AND created_by = ?{}", args.len()));
+    }
     if let Some(status) = filter.status {
         args.push(status.as_str().to_string().into());
         sql.push_str(&format!(" AND status = ?{}", args.len()));

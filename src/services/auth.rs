@@ -644,12 +644,11 @@ pub fn force_end_active_shift(
         }
         let open =
             shifts::current_open(tx)?.ok_or_else(|| AppError::new("error.no_active_shift"))?;
-        let expected = shifts::compute_expected_cash(tx, open.id)?;
         shifts::close(
             tx,
             open.id,
             None,
-            expected,
+            None,
             None,
             Some("أُنهيت الوردية لبدء وردية جديدة"),
             END_REASON_FORCED,
@@ -735,21 +734,12 @@ pub fn close_current_shift(
         if open.id != shift_id || open.user_id != user.id {
             return Err(AppError::new("error.shift_mismatch"));
         }
-        let expected = shifts::compute_expected_cash(tx, open.id)?;
-        let variance = match counted_cash_minor {
-            Some(counted) => Some(
-                counted
-                    .checked_sub(expected)
-                    .ok_or_else(|| AppError::new("error.numeric_overflow"))?,
-            ),
-            None => None,
-        };
         shifts::close(
             tx,
             open.id,
             counted_cash_minor,
-            expected,
-            variance,
+            None,
+            None,
             note,
             reason,
             Some(user.id),
@@ -770,9 +760,7 @@ pub fn close_current_shift(
             "shift",
             Some(&open.id.to_string()),
             Some(serde_json::json!({
-                "expected_cash_minor": expected,
                 "counted_cash_minor": counted_cash_minor,
-                "variance_minor": variance,
                 "reason": reason
             })),
             Some(open.id),
@@ -799,12 +787,11 @@ pub fn close_user_shift(
     if open.user_id != user_id {
         return Ok(None);
     }
-    let expected = shifts::compute_expected_cash(conn, open.id)?;
     shifts::close(
         conn,
         open.id,
         None,
-        expected,
+        None,
         None,
         Some(note),
         reason,

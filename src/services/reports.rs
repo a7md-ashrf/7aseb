@@ -45,7 +45,17 @@ pub fn dashboard(actor: &Actor, db: &Db) -> AppResult<DashboardStats> {
         returns_repo::range_total(&conn, from, to, cashier)?;
     let (today_debt_cash_collections_minor, today_debt_card_collections_minor) =
         crate::data::debts::collections_range(&conn, from, to, cashier)?;
-    let total_outstanding_debt_minor = crate::data::debts::total_outstanding(&conn, None)?;
+    let total_outstanding_debt_minor = match cashier {
+        Some(user_id) => conn
+            .query_row(
+                "SELECT COALESCE(CAST(SUM(outstanding_minor) AS INTEGER), 0)
+                 FROM debts WHERE created_by = ?1",
+                [user_id],
+                |row| row.get(0),
+            )
+            .map_err(AppError::from)?,
+        None => crate::data::debts::total_outstanding(&conn, None)?,
+    };
     let active_shift = shifts::current_open(&conn)?;
     let active_shift_expected_cash_minor = match &active_shift {
         Some(shift) => Some(shifts::compute_expected_cash(&conn, shift.id)?),
@@ -101,6 +111,22 @@ pub fn sales_report(actor: &Actor, db: &Db, filter: SalesReportFilter) -> AppRes
             limit: filter.limit,
         },
     )
+}
+
+pub fn sale_detail(
+    actor: &Actor,
+    db: &Db,
+    sale_id: i64,
+) -> AppResult<crate::domain::sale::SaleDetail> {
+    crate::services::users::require_active_user(db, actor)?;
+    let conn = db.lock()?;
+    let current = users::verify_actor(&conn, actor)?;
+    let detail =
+        sales_repo::detail(&conn, sale_id)?.ok_or_else(|| AppError::new("error.sale_missing"))?;
+    if !current.role.is_admin() && detail.sale.cashier_id != current.id {
+        return Err(AppError::new("error.access_denied"));
+    }
+    Ok(detail)
 }
 
 pub fn returns_report(actor: &Actor, db: &Db, filter: ReturnFilter) -> AppResult<Vec<Return>> {

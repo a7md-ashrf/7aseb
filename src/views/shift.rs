@@ -71,18 +71,8 @@ pub fn ShiftPage() -> Element {
     let mut busy = use_signal(|| false);
 
     let current = summary();
-    let expected = current
-        .as_ref()
-        .and_then(|result| result.as_ref().ok())
-        .and_then(|summary| summary.as_ref())
-        .map(|summary| summary.expected_cash_minor)
-        .unwrap_or(0);
-    let counted_value =
-        crate::domain::money::parse_amount(&counted.read()).map(|amount| amount.minor());
-    let variance = counted_value.map(|counted| counted.saturating_sub(expected));
-
     let mut open_close = move || {
-        counted.set(crate::domain::money::format_minor(expected));
+        counted.set(String::new());
         note.set(String::new());
         error.set(None);
         show_close.set(true);
@@ -212,9 +202,7 @@ pub fn ShiftPage() -> Element {
                                                 th { "{tr(\"sales_count\")}" }
                                                 th { "{tr(\"sales_total\")}" }
                                                 th { "{tr(\"refunds\")}" }
-                                                th { "{tr(\"expected_cash\")}" }
                                                 th { "{tr(\"counted_cash\")}" }
-                                                th { "{tr(\"variance\")}" }
                                                 th { "{tr(\"status\")}" }
                                             }
                                         }
@@ -258,10 +246,6 @@ pub fn ShiftPage() -> Element {
                     }
                     div { class: "modal-body",
                         p { class: "muted", "{tr(\"close_shift_confirm\")}" }
-                        div { class: "summary-row total",
-                            span { "{tr(\"expected_cash\")}" }
-                            MoneyText { minor: expected, symbol: symbol.clone() }
-                        }
                         if cash_drawer {
                             label { class: "field",
                                 span { "{tr(\"counted_cash\")}" }
@@ -272,18 +256,6 @@ pub fn ShiftPage() -> Element {
                                     class: "amount-input",
                                     value: "{counted}",
                                     oninput: move |event| counted.set(event.value()),
-                                }
-                            }
-                            div { class: "summary-row",
-                                span { "{tr(\"variance\")}" }
-                                if let Some(variance) = variance {
-                                    span {
-                                        class: if variance == 0 { "variance ok" } else if variance > 0 { "variance over" } else { "variance short" },
-                                        dir: "ltr",
-                                        "{crate::domain::money::format_minor(variance)}"
-                                    }
-                                } else {
-                                    span { class: "muted", "—" }
                                 }
                             }
                         } else {
@@ -427,12 +399,10 @@ fn ShiftDetail(
                     }
                 }
                 div { class: "cash-box",
-                    span { class: "muted small", "{tr(\"expected_cash\")}" }
-                    MoneyText {
-                        minor: summary.expected_cash_minor,
-                        symbol: symbol.clone(),
+                    if let Some(counted) = summary.counted_cash_minor {
+                        span { class: "muted small", "{tr(\"counted_cash\")}" }
+                        MoneyText { minor: counted, symbol: symbol.clone() }
                     }
-                    p { class: "muted small", "{tr(\"opening_float_hint\")}" }
                     button {
                         class: "btn btn-danger btn-block",
                         r#type: "button",
@@ -455,7 +425,6 @@ fn ShiftHistoryRow(summary: ShiftSummary, symbol: String) -> Element {
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let shift = &summary.shift;
-    let variance = summary.variance_minor;
     rsx! {
         tr {
             td { "{shift.user_name}" }
@@ -473,23 +442,11 @@ fn ShiftHistoryRow(summary: ShiftSummary, symbol: String) -> Element {
             td { dir: "ltr", "{summary.sales_count}" }
             td { dir: "ltr", "{crate::domain::money::format_minor(summary.sales_gross_minor)}" }
             td { dir: "ltr", "{crate::domain::money::format_minor(summary.refunds_total_minor)}" }
-            td { dir: "ltr", "{crate::domain::money::format_minor(summary.expected_cash_minor)}" }
             td {
                 if let Some(counted) = summary.counted_cash_minor {
                     span { dir: "ltr", "{crate::domain::money::format_minor(counted)}" }
                 } else {
                     span { class: "muted", "{tr(\"skip_count\")}" }
-                }
-            }
-            td {
-                if let Some(variance) = variance {
-                    span {
-                        class: if variance == 0 { "variance ok" } else if variance > 0 { "variance over" } else { "variance short" },
-                        dir: "ltr",
-                        "{crate::domain::money::format_minor(variance)}"
-                    }
-                } else {
-                    span { class: "muted", "—" }
                 }
             }
             td {

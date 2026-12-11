@@ -7,7 +7,7 @@ use crate::domain::sale::{PaymentMethod, SaleDetail, SaleStatus};
 use crate::i18n::sale_status_key as status_key;
 use crate::platform::clock::format_datetime;
 use crate::routes::Route;
-use crate::services::{reports, returns, services};
+use crate::services::{reports, services};
 
 #[derive(Clone, PartialEq, Default)]
 struct Filters {
@@ -310,7 +310,7 @@ pub fn SaleDetailPage(sale_id: i64) -> Element {
         let db = services().db.clone();
         let actor = state.actor();
         tokio::task::spawn_blocking(move || match actor {
-            Some(actor) => returns::find_sale(&actor, &db, sale_id),
+            Some(actor) => reports::sale_detail(&actor, &db, sale_id),
             None => Err(crate::domain::errors::AppError::new("login_required")),
         })
         .await

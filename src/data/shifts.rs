@@ -92,7 +92,7 @@ pub fn close(
     conn: &Connection,
     shift_id: i64,
     counted_cash_minor: Option<i64>,
-    expected_cash_minor: i64,
+    expected_cash_minor: Option<i64>,
     variance_minor: Option<i64>,
     close_note: Option<&str>,
     end_reason: &str,
@@ -136,7 +136,6 @@ pub fn close_stale(conn: &Connection, now: i64) -> AppResult<Vec<Shift>> {
         .map_err(AppError::from)?;
     let mut closed = Vec::new();
     for id in ids {
-        let expected = compute_expected_cash(conn, id)?;
         let shift = find(conn, id)?;
         // §2.1: end a stale shift at its last activity, not "now".
         let ended_at = match shift.as_ref() {
@@ -150,7 +149,7 @@ pub fn close_stale(conn: &Connection, now: i64) -> AppResult<Vec<Shift>> {
             conn,
             id,
             None,
-            expected,
+            None,
             None,
             Some("أُغلقت تلقائياً عند إعادة تشغيل التطبيق"),
             crate::domain::shift::END_REASON_APP_RESTARTED,
