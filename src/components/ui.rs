@@ -251,6 +251,20 @@ pub fn FieldError(#[props(default)] message: Option<String>) -> Element {
 pub const TOAST_TTL_MS: u64 = 4_000;
 
 #[component]
+pub fn PosWatermark() -> Element {
+    rsx! {
+        a {
+            class: "pos-watermark",
+            href: "https://www.github.com/a7md-ashrf/a7mdashrf.io",
+            target: "_blank",
+            rel: "noopener noreferrer",
+            dir: "ltr",
+            "www.github.com/a7md-ashrf/a7mdashrf.io"
+        }
+    }
+}
+
+#[component]
 pub fn ToastHost() -> Element {
     let mut state = use_context::<AppState>();
 

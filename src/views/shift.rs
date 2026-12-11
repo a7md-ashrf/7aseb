@@ -347,8 +347,8 @@ fn ShiftDetail(
     rsx! {
         div { class: "stat-grid",
             StatCard {
-                label: tr("opening_float").to_string(),
-                value: crate::domain::money::format_minor(shift.opening_float_minor),
+                label: tr("opening_cash").to_string(),
+                value: crate::domain::money::format_minor(shift.opening_cash_snapshot_minor),
                 hint: Some(format!("{} {symbol}", tr("shift_open"))),
                 icon: Some("wallet".to_string()),
             }

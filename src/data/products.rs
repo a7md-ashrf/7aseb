@@ -353,6 +353,19 @@ pub fn set_search_text(conn: &Connection, id: i64, search_text: &str) -> AppResu
     Ok(())
 }
 
+pub fn set_cost(conn: &Connection, id: i64, cost_minor: i64, now: i64) -> AppResult<()> {
+    let changed = conn
+        .execute(
+            "UPDATE products SET cost_minor = ?1, updated_at = ?2 WHERE id = ?3",
+            params![cost_minor, now, id],
+        )
+        .map_err(AppError::from)?;
+    if changed != 1 {
+        return Err(AppError::new("error.product_missing"));
+    }
+    Ok(())
+}
+
 pub fn set_active(conn: &Connection, id: i64, active: bool, now: i64) -> AppResult<()> {
     conn.execute(
         "UPDATE products SET is_active = ?1, updated_at = ?2 WHERE id = ?3",

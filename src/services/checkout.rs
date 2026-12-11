@@ -231,6 +231,23 @@ pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<
             },
         )?;
 
+        if let Some(method) = crate::services::treasury::payment_method(request.payment_method) {
+            crate::data::treasury::post(
+                tx,
+                method,
+                priced.total_minor,
+                crate::domain::treasury::TreasuryEntryType::Sale,
+                Some(shift_id),
+                Some(actor.user_id),
+                Some(sale_id),
+                None,
+                None,
+                None,
+                Some(&receipt_no),
+                now,
+            )?;
+        }
+
         for (line, (product, quantity)) in priced.lines.iter().zip(checked.iter()) {
             sales::insert_item(tx, sale_id, line)?;
             stock::write_movement(

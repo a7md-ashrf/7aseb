@@ -35,8 +35,22 @@
   }
 
   .receipt-print-area,
-  .receipt-print-area * {
+  .receipt-print-area *,
+  .pos-watermark,
+  .pos-watermark * {
     visibility: visible !important;
+  }
+
+  .pos-watermark {
+    position: fixed;
+    inset-block-end: 2mm;
+    inset-inline-end: 2mm;
+    max-width: 64mm;
+    color: #000;
+    font-size: 6pt;
+    opacity: 0.55;
+    overflow-wrap: anywhere;
+    text-decoration: none;
   }
 
   .receipt-print-area {

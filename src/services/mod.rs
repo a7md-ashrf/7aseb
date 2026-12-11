@@ -5,12 +5,14 @@ pub mod checkout;
 pub mod debts;
 pub mod inventory;
 pub mod password;
+pub mod purchases;
 pub mod reports;
 pub mod returns;
 pub mod seed;
 pub mod settings;
 pub mod shifts;
 pub mod stock_authorization;
+pub mod treasury;
 pub mod users;
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -31,6 +33,7 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct StartupInfo {
     pub has_users: bool,
     pub role_review_pending: bool,
+    pub treasury_initialized: bool,
     pub settings: Settings,
     pub clock_anomaly: Option<String>,
     pub ledger_mismatches: Vec<LedgerMismatch>,
@@ -55,6 +58,7 @@ impl Clone for Services {
             startup: StartupInfo {
                 has_users: self.startup.has_users,
                 role_review_pending: self.startup.role_review_pending,
+                treasury_initialized: self.startup.treasury_initialized,
                 settings: self.startup.settings.clone(),
                 clock_anomaly: self.startup.clock_anomaly.clone(),
                 ledger_mismatches: self.startup.ledger_mismatches.clone(),
@@ -193,6 +197,10 @@ impl Services {
             crate::data::users::count_users(&conn)? > 0
         };
         let role_review_pending = users::role_review_pending(&db)?;
+        let treasury_initialized = {
+            let conn = db.lock()?;
+            crate::data::treasury::initialized(&conn)?
+        };
 
         tracing::info!(
             schema = %db.schema_version()?,
@@ -208,6 +216,7 @@ impl Services {
             startup: StartupInfo {
                 has_users,
                 role_review_pending,
+                treasury_initialized,
                 settings,
                 clock_anomaly,
                 ledger_mismatches,

@@ -1287,6 +1287,25 @@ textarea::placeholder {
   font-weight: 600;
 }
 
+.pos-watermark {
+  position: fixed;
+  inset-block-end: 8px;
+  inset-inline-end: 12px;
+  z-index: 30;
+  max-width: 240px;
+  color: var(--brand-700);
+  font-size: 0.64rem;
+  opacity: 0.22;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  pointer-events: auto;
+}
+
+.pos-watermark:hover {
+  opacity: 0.55;
+  text-decoration: underline;
+}
+
 /* ---------- Tables ---------- */
 
 .table-wrap {

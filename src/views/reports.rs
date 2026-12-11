@@ -59,6 +59,7 @@ pub fn ReportsPage() -> Element {
     let mut state = use_context::<AppState>();
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
+    let is_admin = state.is_admin();
     let symbol = state.settings.read().currency_symbol.clone();
 
     let mut from_input = use_signal(today_input);
@@ -210,14 +211,16 @@ pub fn ReportsPage() -> Element {
                             oninput: move |event| to_input.set(event.value()),
                         }
                     }
-                    label { class: "field",
-                        span { "{tr(\"user\")}" }
-                        select {
-                            value: cashier_filter.read().as_ref().map(|id| id.to_string()).unwrap_or_default(),
-                            onchange: move |event| cashier_filter.set(event.value().parse::<i64>().ok()),
-                            option { value: "", "{tr(\"all_users\")}" }
-                            for user in users.iter() {
-                                option { key: "{user.id}", value: "{user.id}", "{user.display_name}" }
+                    if is_admin {
+                        label { class: "field",
+                            span { "{tr(\"user\")}" }
+                            select {
+                                value: cashier_filter.read().as_ref().map(|id| id.to_string()).unwrap_or_default(),
+                                onchange: move |event| cashier_filter.set(event.value().parse::<i64>().ok()),
+                                option { value: "", "{tr(\"all_users\")}" }
+                                for user in users.iter() {
+                                    option { key: "{user.id}", value: "{user.id}", "{user.display_name}" }
+                                }
                             }
                         }
                     }

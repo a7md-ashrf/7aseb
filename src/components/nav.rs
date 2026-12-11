@@ -147,6 +147,12 @@ pub fn Sidebar() -> Element {
                         active: matches!(route, Route::Users {}),
                     }
                     NavItem {
+                        route: Route::TreasuryPage {},
+                        label: tr("treasury").to_string(),
+                        icon: "wallet",
+                        active: matches!(route, Route::TreasuryPage {}),
+                    }
+                    NavItem {
                         route: Route::SettingsPage {},
                         label: tr("nav.settings").to_string(),
                         icon: "settings",

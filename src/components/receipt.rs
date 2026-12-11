@@ -286,6 +286,97 @@ fn RefundReceipt(detail: ReturnDetail, settings: crate::domain::settings::Settin
 }
 
 #[component]
+pub fn PurchaseReceiptModal(
+    data: crate::domain::treasury::PurchaseReceipt,
+    on_close: EventHandler<()>,
+) -> Element {
+    let state = use_context::<AppState>();
+    let lang = state.lang();
+    let t = move |key: &str| crate::i18n::t(lang, key);
+    let settings = state.settings.read().clone();
+    rsx! {
+        Modal {
+            title: t("restock_receipt").to_string(),
+            wide: true,
+            on_close,
+            footer: rsx! {
+                button {
+                    class: "btn btn-secondary",
+                    r#type: "button",
+                    onclick: move |_| on_close.call(()),
+                    "{t(\"close\")}"
+                }
+                button {
+                    class: "btn btn-primary",
+                    r#type: "button",
+                    onclick: move |_| crate::platform::print::print(),
+                    "{t(\"print_receipt\")}"
+                }
+            },
+            div {
+                class: "receipt-print-area",
+                style: "width: {settings.receipt_width_mm}mm",
+                div { class: "receipt-store",
+                    h2 { "{settings.store_name}" }
+                    p { "{t(\"restock_receipt\")}" }
+                }
+                div { class: "receipt-meta",
+                    div { span { "{t(\"receipt_no\")}" } strong { dir: "ltr", "#{data.id}" } }
+                    div { span { "{t(\"date_time\")}" } strong { dir: "ltr", "{format_datetime(data.created_at)}" } }
+                    if let Some(supplier) = &data.supplier_reference {
+                        div { span { "{t(\"supplier\")}" } strong { "{supplier}" } }
+                    }
+                }
+                table { class: "receipt-table",
+                    thead {
+                        tr {
+                            th { "{t(\"product_name\")}" }
+                            th { "{t(\"quantity\")}" }
+                            th { "{t(\"unit_cost\")}" }
+                            th { "{t(\"total\")}" }
+                        }
+                    }
+                    tbody {
+                        for line in data.lines.iter() {
+                            tr {
+                                td {
+                                    "{line.product_name}"
+                                    div { class: "muted small", dir: "ltr", "{line.product_sku}" }
+                                }
+                                td { dir: "ltr", "{line.quantity}" }
+                                td { dir: "ltr", "{format_minor(line.unit_cost_minor)}" }
+                                td { dir: "ltr", "{format_minor(line.total_cost_minor)}" }
+                            }
+                        }
+                    }
+                }
+                div { class: "receipt-totals",
+                    div { class: "receipt-grand", span { "{t(\"total\")}" } MoneyText { minor: data.total_cost_minor, symbol: settings.currency_symbol.clone() } }
+                }
+                div { class: "receipt-payment",
+                    for payment in data.payments.iter() {
+                        div {
+                            span {
+                                "{t(payment.method.label_key())} · "
+                                if payment.source_kind == crate::domain::treasury::PurchaseSourceKind::PosComponent {
+                                    "{t(\"pos_source\")}"
+                                } else {
+                                    "{t(\"external_source\")}"
+                                }
+                            }
+                            strong { dir: "ltr", "{format_minor(payment.amount_minor)}" }
+                        }
+                    }
+                    if let Some(note) = &data.note {
+                        div { span { "{t(\"note\")}" } strong { "{note}" } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
 pub fn ReceiptModal(data: ReceiptData, on_close: EventHandler<()>) -> Element {
     let state = use_context::<AppState>();
     let lang = state.lang();

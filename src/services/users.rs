@@ -49,6 +49,21 @@ pub fn require_admin_db(db: &Db, actor: &Actor) -> AppResult<User> {
     require_admin(&conn, actor)
 }
 
+/// Cashiers may only report on their own financial activity; admins may
+/// request any (or no) cashier filter.
+pub fn scoped_report_user(
+    conn: &Connection,
+    actor: &Actor,
+    requested: Option<i64>,
+) -> AppResult<Option<i64>> {
+    let user = users::verify_actor(conn, actor)?;
+    if user.role.is_admin() {
+        Ok(requested)
+    } else {
+        Ok(Some(user.id))
+    }
+}
+
 fn ensure_not_last_admin(
     conn: &Connection,
     target: &User,

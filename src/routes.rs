@@ -45,6 +45,8 @@ pub enum Route {
         Inventory {},
         #[route("/stock-authorizations")]
         StockAuthorizationPage {},
+        #[route("/treasury")]
+        TreasuryPage {},
         #[route("/sales")]
         Sales {},
         #[route("/sales/:id")]
@@ -176,6 +178,11 @@ fn StockAuthorizationPage() -> Element {
     rsx! {
         views::stock_authorization::StockAuthorizationPage {}
     }
+}
+
+#[component]
+fn TreasuryPage() -> Element {
+    rsx! { views::treasury::TreasuryPage {} }
 }
 
 #[component]

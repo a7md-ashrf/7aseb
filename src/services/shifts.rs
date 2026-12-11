@@ -36,6 +36,7 @@ pub fn summaries(
 ) -> AppResult<Vec<ShiftSummary>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
+    let user_id = crate::services::users::scoped_report_user(&conn, actor, user_id)?;
     let list = match user_id {
         Some(id) => shifts::list_for_user(&conn, id, from, to, limit)?,
         None => shifts::list_all(&conn, from, to, limit)?,

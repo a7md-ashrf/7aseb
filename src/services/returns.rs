@@ -253,6 +253,20 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
                     total_minor,
                     None,
                 )?;
+                crate::data::treasury::post(
+                    tx,
+                    crate::domain::treasury::TreasuryMethod::Cash,
+                    -total_minor,
+                    crate::domain::treasury::TreasuryEntryType::Refund,
+                    Some(shift_id),
+                    Some(actor.user_id),
+                    None,
+                    Some(return_id),
+                    None,
+                    None,
+                    Some(&return_no),
+                    now,
+                )?;
             }
             crate::domain::sale::PaymentMethod::Card => {
                 returns_repo::insert_settlement(
@@ -261,6 +275,20 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
                     crate::domain::returns::ReturnSettlementKind::Card,
                     total_minor,
                     None,
+                )?;
+                crate::data::treasury::post(
+                    tx,
+                    crate::domain::treasury::TreasuryMethod::Card,
+                    -total_minor,
+                    crate::domain::treasury::TreasuryEntryType::Refund,
+                    Some(shift_id),
+                    Some(actor.user_id),
+                    None,
+                    Some(return_id),
+                    None,
+                    None,
+                    Some(&return_no),
+                    now,
                 )?;
             }
             crate::domain::sale::PaymentMethod::Credit => {
@@ -304,7 +332,10 @@ pub fn create_return(actor: &Actor, db: &Db, request: &ReturnRequest) -> AppResu
 pub fn list(actor: &Actor, db: &Db, filter: &ReturnFilter) -> AppResult<Vec<Return>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    returns_repo::list(&conn, filter)
+    let mut filter = filter.clone();
+    filter.cashier_id =
+        crate::services::users::scoped_report_user(&conn, actor, filter.cashier_id)?;
+    returns_repo::list(&conn, &filter)
 }
 
 pub fn detail(actor: &Actor, db: &Db, return_id: i64) -> AppResult<ReturnDetail> {

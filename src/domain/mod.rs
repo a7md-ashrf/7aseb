@@ -7,4 +7,5 @@ pub mod sale;
 pub mod settings;
 pub mod shift;
 pub mod text;
+pub mod treasury;
 pub mod user;

@@ -18,4 +18,5 @@ pub mod settings;
 pub mod shell;
 pub mod shift;
 pub mod stock_authorization;
+pub mod treasury;
 pub mod users;

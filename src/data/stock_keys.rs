@@ -19,6 +19,8 @@ pub struct StockAuthorizationKey {
     pub used_lines: i64,
     pub used_quantity: i64,
     pub used_products: Option<String>,
+    pub max_uses: i64,
+    pub used_count: i64,
 }
 
 const COLUMNS: &str = "k.id, k.public_selector, k.code_hash, k.cashier_id, k.issued_by_user_id,
@@ -27,7 +29,8 @@ const COLUMNS: &str = "k.id, k.public_selector, k.code_hash, k.cashier_id, k.iss
     (SELECT COUNT(*) FROM stock_key_usage_lines u WHERE u.key_id = k.id),
     (SELECT COALESCE(SUM(u.quantity), 0) FROM stock_key_usage_lines u WHERE u.key_id = k.id),
     (SELECT GROUP_CONCAT(u.product_name_snapshot, ', ')
-     FROM stock_key_usage_lines u WHERE u.key_id = k.id)";
+     FROM stock_key_usage_lines u WHERE u.key_id = k.id),
+    k.max_uses, k.used_count";
 
 fn map_key(row: &rusqlite::Row<'_>) -> rusqlite::Result<StockAuthorizationKey> {
     Ok(StockAuthorizationKey {
@@ -46,6 +49,8 @@ fn map_key(row: &rusqlite::Row<'_>) -> rusqlite::Result<StockAuthorizationKey> {
         used_lines: row.get(12)?,
         used_quantity: row.get(13)?,
         used_products: row.get(14)?,
+        max_uses: row.get(15)?,
+        used_count: row.get(16)?,
     })
 }
 
@@ -67,6 +72,7 @@ pub fn find_by_id(conn: &Connection, id: i64) -> AppResult<Option<StockAuthoriza
         .map_err(AppError::from)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn insert(
     conn: &Connection,
     selector: &str,
@@ -75,21 +81,24 @@ pub fn insert(
     issued_by_user_id: i64,
     now: i64,
     expires_at: i64,
+    max_uses: i64,
 ) -> AppResult<i64> {
-    if expires_at <= now {
+    if expires_at <= now || max_uses <= 0 {
         return Err(AppError::new("error.stock_key_invalid"));
     }
     conn.execute(
         "INSERT INTO stock_authorization_keys(
-            public_selector, code_hash, cashier_id, issued_by_user_id, created_at, expires_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            public_selector, code_hash, cashier_id, issued_by_user_id, created_at, expires_at,
+            max_uses
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             selector,
             code_hash,
             cashier_id,
             issued_by_user_id,
             now,
-            expires_at
+            expires_at,
+            max_uses
         ],
     )
     .map_err(AppError::from)?;
@@ -100,8 +109,11 @@ pub fn consume(conn: &Connection, key_id: i64, now: i64, shift_id: i64) -> AppRe
     let changed = conn
         .execute(
             "UPDATE stock_authorization_keys
-             SET used_at = ?1, used_shift_id = ?2
-             WHERE id = ?3 AND used_at IS NULL AND revoked_at IS NULL",
+             SET used_count = used_count + 1,
+                 used_at = CASE WHEN used_count + 1 >= max_uses THEN ?1 ELSE used_at END,
+                 used_shift_id = CASE WHEN used_count + 1 >= max_uses THEN ?2 ELSE used_shift_id END
+             WHERE id = ?3 AND used_at IS NULL AND revoked_at IS NULL
+               AND used_count < max_uses",
             params![now, shift_id, key_id],
         )
         .map_err(AppError::from)?;
@@ -155,14 +167,15 @@ pub fn insert_usage_line(
     quantity: i64,
     balance_before: i64,
     balance_after: i64,
+    use_batch: &str,
     now: i64,
 ) -> AppResult<()> {
     conn.execute(
         "INSERT INTO stock_key_usage_lines(
             key_id, stock_movement_id, product_id, original_product_id,
             product_name_snapshot, product_sku_snapshot, quantity,
-            balance_before, balance_after, created_at
-         ) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            balance_before, balance_after, created_at, use_batch
+         ) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             key_id,
             stock_movement_id,
@@ -172,7 +185,8 @@ pub fn insert_usage_line(
             quantity,
             balance_before,
             balance_after,
-            now
+            now,
+            use_batch
         ],
     )
     .map_err(AppError::from)?;

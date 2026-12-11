@@ -29,6 +29,7 @@ pub struct Toast {
 pub struct AppState {
     pub has_users: Signal<bool>,
     pub role_review_pending: Signal<bool>,
+    pub treasury_initialized: Signal<bool>,
     pub settings: Signal<Settings>,
     pub language: Signal<Language>,
     pub session: Signal<Option<Session>>,
@@ -49,6 +50,7 @@ impl AppState {
         Self {
             has_users: Signal::new(startup.has_users),
             role_review_pending: Signal::new(startup.role_review_pending),
+            treasury_initialized: Signal::new(startup.treasury_initialized),
             settings: Signal::new(startup.settings.clone()),
             language: Signal::new(language),
             session: Signal::new(None),
@@ -71,6 +73,7 @@ impl AppState {
         Self {
             has_users: Signal::new(has_users),
             role_review_pending: Signal::new(false),
+            treasury_initialized: Signal::new(true),
             settings: Signal::new(settings),
             language: Signal::new(language),
             session: Signal::new(None),

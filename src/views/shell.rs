@@ -230,6 +230,7 @@ fn route_requires_admin(route: &Route) -> bool {
             | Route::Users {}
             | Route::SettingsPage {}
             | Route::BackupsPage {}
+            | Route::TreasuryPage {}
             | Route::DiagnosticsPage {}
     )
 }
@@ -315,6 +316,18 @@ pub fn AppLayout() -> Element {
                         icon: "lock",
                         title_key: "role_review_title",
                         hint_key: "role_review_ask_admin",
+                    }
+                };
+            }
+            if !*state.treasury_initialized.read() {
+                if state.is_admin() {
+                    return rsx! { crate::views::treasury::TreasurySetupPage {} };
+                }
+                return rsx! {
+                    EmptyState {
+                        icon: "wallet",
+                        title_key: "treasury",
+                        hint_key: "treasury_ask_admin",
                     }
                 };
             }

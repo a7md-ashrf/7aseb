@@ -1,6 +1,7 @@
 use crate::data::db::Db;
-use crate::data::{audit, products, stock, stock_keys, users};
+use crate::data::{audit, stock_keys, users};
 use crate::domain::errors::{AppError, AppResult};
+use crate::domain::treasury::{PurchaseLineInput, PurchasePayment, PurchaseSourceKind};
 use crate::domain::user::{Actor, Role};
 use crate::platform::clock::now_ms;
 use crate::services::password::{normalize_recovery_code, recovery_code, PasswordHasher};
@@ -15,6 +16,7 @@ fn selector_for(code: &str) -> String {
     normalize_recovery_code(code).chars().take(12).collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn generate(
     actor: &Actor,
     db: &Db,
@@ -22,9 +24,10 @@ pub fn generate(
     current_password: &str,
     cashier_id: i64,
     expires_at: i64,
+    max_uses: i64,
     batch_count: usize,
 ) -> AppResult<Vec<GeneratedStockKey>> {
-    if batch_count == 0 || batch_count > 50 || expires_at <= now_ms() {
+    if batch_count == 0 || batch_count > 50 || expires_at <= now_ms() || max_uses <= 0 {
         return Err(AppError::new("error.stock_key_invalid"));
     }
     crate::services::auth::require_current_password(db, hasher, actor.user_id, current_password)?;
@@ -56,6 +59,7 @@ pub fn generate(
                 actor.user_id,
                 now,
                 expires_at,
+                max_uses,
             )?;
             audit::log(
                 tx,
@@ -66,7 +70,8 @@ pub fn generate(
                 Some(serde_json::json!({
                     "cashier_id": cashier_id,
                     "cashier": cashier.display_name,
-                    "expires_at": expires_at
+                    "expires_at": expires_at,
+                    "max_uses": max_uses
                 })),
                 actor.shift_id,
                 now,
@@ -80,6 +85,7 @@ pub fn generate(
 #[derive(Debug, Clone, PartialEq)]
 pub struct StockKeyConsumption {
     pub key_id: i64,
+    pub purchase_id: i64,
     pub total_quantity: i64,
     pub lines: Vec<(String, i64)>,
 }
@@ -90,28 +96,21 @@ pub fn consume(
     hasher: &PasswordHasher,
     code: &str,
     reason: &str,
-    lines: &[(i64, i64)],
+    lines: &[PurchaseLineInput],
+    payments: &[PurchasePayment],
 ) -> AppResult<StockKeyConsumption> {
     let reason = reason.trim();
     if reason.is_empty() {
         return Err(AppError::new("error.reason_required"));
     }
-    if lines.is_empty() {
-        return Err(AppError::new("error.return_no_items"));
+    if lines.is_empty() || payments.is_empty() {
+        return Err(AppError::new("error.purchase_invalid"));
     }
-    let mut order = Vec::new();
-    let mut totals = std::collections::HashMap::<i64, i64>::new();
-    for (product_id, quantity) in lines {
-        if *quantity <= 0 {
-            return Err(AppError::new("error.quantity_positive"));
-        }
-        let total = totals.entry(*product_id).or_insert_with(|| {
-            order.push(*product_id);
-            0
-        });
-        *total = total
-            .checked_add(*quantity)
-            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
+    if payments
+        .iter()
+        .any(|payment| payment.source_kind != PurchaseSourceKind::PosComponent)
+    {
+        return Err(AppError::new("error.purchase_invalid"));
     }
     let now = now_ms();
     let selector = selector_for(code);
@@ -156,45 +155,40 @@ pub fn consume(
         if now >= key.expires_at {
             return Err(AppError::new("error.stock_key_expired"));
         }
+        let use_batch = format!("key-{}-use-{}", key.id, key.used_count + 1);
+        let recorded = crate::services::purchases::record_purchase(
+            tx,
+            actor,
+            Some(shift_id),
+            lines,
+            payments,
+            None,
+            Some(reason),
+            Some(key.id),
+            Some(&use_batch),
+            true,
+            now,
+        )?;
         let mut summary_lines = Vec::new();
         let mut total_quantity = 0i64;
-        for product_id in &order {
-            let quantity = totals[product_id];
-            let product = products::find(tx, *product_id)?
-                .ok_or_else(|| AppError::new("error.product_missing"))?;
-            if !product.is_active {
-                return Err(AppError::new("error.product_inactive"));
-            }
-            let new_balance = stock::write_movement(
-                tx,
-                *product_id,
-                quantity,
-                stock::MovementType::Adjustment,
-                None,
-                None,
-                actor.user_id,
-                Some(reason),
-                now,
-            )?;
-            let movement_id: i64 = tx
-                .query_row("SELECT last_insert_rowid()", [], |row| row.get(0))
-                .map_err(AppError::from)?;
+        for line in &recorded.lines {
             stock_keys::insert_usage_line(
                 tx,
                 key.id,
-                movement_id,
-                *product_id,
-                &product.name,
-                &product.sku,
-                quantity,
-                product.stock_qty,
-                new_balance,
+                line.stock_movement_id,
+                line.product_id,
+                &line.product_name,
+                &line.product_sku,
+                line.quantity,
+                line.balance_before,
+                line.balance_after,
+                &use_batch,
                 now,
             )?;
             total_quantity = total_quantity
-                .checked_add(quantity)
+                .checked_add(line.quantity)
                 .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
-            summary_lines.push((product.name, quantity));
+            summary_lines.push((line.product_name.clone(), line.quantity));
         }
         stock_keys::consume(tx, key.id, now, shift_id)?;
         users::reset_throttle(tx, &format!("stock_key:{}", actor.user_id))?;
@@ -215,6 +209,7 @@ pub fn consume(
         )?;
         Ok(StockKeyConsumption {
             key_id: key.id,
+            purchase_id: recorded.purchase_id,
             total_quantity,
             lines: summary_lines,
         })

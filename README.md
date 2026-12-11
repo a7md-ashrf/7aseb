@@ -2,7 +2,7 @@
 
 Arabic-first, offline desktop point-of-sale application built with Dioxus 0.7 and SQLite. It includes product and stock management, cash/card/credit sales, customer receivables and installments, returns with per-line stock disposition, shifts, receipts, reports, users, backups, and audit history.
 
-Accounts have one of two roles. Admins manage users, catalog, settings, backups, diagnostics, and manual stock changes. Cashiers sell, process in-window returns, view reports, and may add stock only with a single-use authorization key issued by an admin; one key can record a multi-line stock-in. Late returns require an admin. Money is displayed and entered in whole Egyptian pounds.
+Accounts have one of two roles. Admins manage users, catalog, settings, backups, diagnostics, and manual stock changes. Cashiers sell, process in-window returns, view reports, and may add stock only with a usage-limited authorization key issued by an admin; one use can record a multi-line stock-in. A unified POS treasury tracks cash, card, bank, and wallet funds, and restocks may be split across them or paid externally. Late returns require an admin. Money is displayed and entered in whole Egyptian pounds.
 
 ## Prerequisites
 

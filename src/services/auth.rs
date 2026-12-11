@@ -108,7 +108,7 @@ pub fn login(
     hasher: &PasswordHasher,
     username_input: &str,
     password: &str,
-    opening_float_minor: i64,
+    _opening_float_minor: i64,
 ) -> AppResult<LoginOutcome> {
     let username = username_input.trim().to_ascii_lowercase();
     let now = now_ms();
@@ -202,7 +202,7 @@ pub fn login(
         if shifts::current_open(tx)?.is_some() {
             return Err(AppError::new("auth.active_shift"));
         }
-        let shift_id = shifts::open(tx, user.id, opening_float_minor, now)?;
+        let shift_id = shifts::open(tx, user.id, now)?;
         users::record_login(tx, user.id, now)?;
         audit::auth_event(
             tx,

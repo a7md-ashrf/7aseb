@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::app::AppState;
+use crate::components::receipt::PurchaseReceiptModal;
 use crate::components::ui::{Badge, EmptyState, FieldError, PageHeader, SectionCard, Spinner};
 use crate::data::products::ProductFilter;
 use crate::data::stock_keys::StockAuthorizationKey;
@@ -19,16 +20,23 @@ pub fn StockAuthorizationPage() -> Element {
 
     let mut cashier_id = use_signal(|| Option::<i64>::None);
     let mut expiry_hours = use_signal(|| "24".to_string());
+    let mut max_uses = use_signal(|| "1".to_string());
     let mut batch_count = use_signal(|| "1".to_string());
     let mut current_password = use_signal(String::new);
     let mut generation_error = use_signal(|| Option::<String>::None);
     let mut generated = use_signal(Vec::<(String, String)>::new);
 
     let mut key_code = use_signal(String::new);
-    let mut stock_lines = use_signal(|| vec![(String::new(), "1".to_string())]);
+    let mut stock_lines = use_signal(|| vec![(String::new(), "1".to_string(), "1".to_string())]);
     let mut reason = use_signal(String::new);
+    let mut pay_cash = use_signal(String::new);
+    let mut pay_card = use_signal(String::new);
+    let mut pay_bank = use_signal(String::new);
+    let mut pay_wallet = use_signal(String::new);
     let mut consume_error = use_signal(|| Option::<String>::None);
     let mut consume_ok = use_signal(|| Option::<String>::None);
+    let mut purchase_receipt =
+        use_signal(|| Option::<crate::domain::treasury::PurchaseReceipt>::None);
 
     let cashiers = use_resource(move || async move {
         let actor = state.actor();
@@ -119,6 +127,10 @@ pub fn StockAuthorizationPage() -> Element {
             generation_error.set(Some(tr("error.invalid_amount")));
             return;
         };
+        let Ok(uses) = max_uses.read().trim().parse::<i64>() else {
+            generation_error.set(Some(tr("error.invalid_amount")));
+            return;
+        };
         let expires_at =
             crate::platform::clock::now_ms().saturating_add(hours.saturating_mul(60 * 60 * 1000));
         let password = current_password.read().clone();
@@ -129,6 +141,7 @@ pub fn StockAuthorizationPage() -> Element {
             &password,
             cashier,
             expires_at,
+            uses,
             count,
         ) {
             Ok(items) => {
@@ -151,7 +164,7 @@ pub fn StockAuthorizationPage() -> Element {
             return;
         };
         let mut parsed = Vec::new();
-        for (product, quantity) in stock_lines.read().iter() {
+        for (product, quantity, unit_cost) in stock_lines.read().iter() {
             let Some(product_id) = product.parse::<i64>().ok() else {
                 consume_error.set(Some(tr("select_product")));
                 return;
@@ -160,14 +173,65 @@ pub fn StockAuthorizationPage() -> Element {
                 consume_error.set(Some(tr("error.invalid_amount")));
                 return;
             };
-            if quantity <= 0 {
+            let Some(unit_cost) =
+                crate::domain::money::parse_amount(unit_cost).map(|value| value.minor())
+            else {
+                consume_error.set(Some(tr("error.invalid_amount")));
+                return;
+            };
+            if quantity <= 0 || unit_cost <= 0 {
                 consume_error.set(Some(tr("error.quantity_positive")));
                 return;
             }
-            parsed.push((product_id, quantity));
+            parsed.push(crate::domain::treasury::PurchaseLineInput {
+                product_id,
+                quantity,
+                unit_cost_minor: unit_cost,
+            });
         }
         if parsed.is_empty() {
             consume_error.set(Some(tr("select_product")));
+            return;
+        }
+        let mut payments = Vec::new();
+        for (method, value) in [
+            (
+                crate::domain::treasury::TreasuryMethod::Cash,
+                pay_cash.read().clone(),
+            ),
+            (
+                crate::domain::treasury::TreasuryMethod::Card,
+                pay_card.read().clone(),
+            ),
+            (
+                crate::domain::treasury::TreasuryMethod::Bank,
+                pay_bank.read().clone(),
+            ),
+            (
+                crate::domain::treasury::TreasuryMethod::Wallet,
+                pay_wallet.read().clone(),
+            ),
+        ] {
+            if value.trim().is_empty() {
+                continue;
+            }
+            let Some(amount) =
+                crate::domain::money::parse_amount(&value).map(|value| value.minor())
+            else {
+                consume_error.set(Some(tr("error.invalid_amount")));
+                return;
+            };
+            if amount <= 0 {
+                continue;
+            }
+            payments.push(crate::domain::treasury::PurchasePayment {
+                source_kind: crate::domain::treasury::PurchaseSourceKind::PosComponent,
+                method,
+                amount_minor: amount,
+            });
+        }
+        if payments.is_empty() {
+            consume_error.set(Some(tr("purchase_payment_required")));
             return;
         }
         let code = key_code.read().clone();
@@ -179,6 +243,7 @@ pub fn StockAuthorizationPage() -> Element {
             &code,
             &reason_text,
             &parsed,
+            &payments,
         ) {
             Ok(result) => {
                 consume_ok.set(Some(format!(
@@ -188,9 +253,18 @@ pub fn StockAuthorizationPage() -> Element {
                     result.total_quantity,
                     tr("quantity")
                 )));
+                if let Ok(receipt) =
+                    crate::services::purchases::detail(&actor, &services().db, result.purchase_id)
+                {
+                    purchase_receipt.set(Some(receipt));
+                }
                 key_code.set(String::new());
-                stock_lines.set(vec![(String::new(), "1".to_string())]);
+                stock_lines.set(vec![(String::new(), "1".to_string(), "1".to_string())]);
                 reason.set(String::new());
+                pay_cash.set(String::new());
+                pay_card.set(String::new());
+                pay_bank.set(String::new());
+                pay_wallet.set(String::new());
                 consume_error.set(None);
                 refresh += 1;
             }
@@ -218,7 +292,7 @@ pub fn StockAuthorizationPage() -> Element {
                             }
                         }
                         div { class: "span-2 stack",
-                            for (index, (product, qty)) in stock_line_values.iter().cloned().enumerate() {
+                            for (index, (product, qty, unit_cost)) in stock_line_values.iter().cloned().enumerate() {
                                 div { class: "row gap-sm", key: "{index}",
                                     select {
                                         class: "grow",
@@ -240,11 +314,23 @@ pub fn StockAuthorizationPage() -> Element {
                                         r#type: "number",
                                         min: "1",
                                         dir: "ltr",
-                                        style: "max-width: 120px",
+                                        style: "max-width: 100px",
                                         value: "{qty}",
                                         oninput: move |event| {
                                             let value = event.value();
                                             stock_lines.with_mut(|lines| lines[index].1 = value);
+                                        },
+                                    }
+                                    input {
+                                        r#type: "text",
+                                        inputmode: "numeric",
+                                        dir: "ltr",
+                                        style: "max-width: 110px",
+                                        placeholder: "{tr(\"unit_cost\")}",
+                                        value: "{unit_cost}",
+                                        oninput: move |event| {
+                                            let value = event.value();
+                                            stock_lines.with_mut(|lines| lines[index].2 = value);
                                         },
                                     }
                                     if stock_line_values.len() > 1 {
@@ -265,8 +351,26 @@ pub fn StockAuthorizationPage() -> Element {
                             button {
                                 class: "btn btn-secondary btn-sm",
                                 r#type: "button",
-                                onclick: move |_| stock_lines.with_mut(|lines| lines.push((String::new(), "1".to_string()))),
+                                onclick: move |_| stock_lines.with_mut(|lines| lines.push((String::new(), "1".to_string(), "1".to_string()))),
                                 "{tr(\"add_line\")}"
+                            }
+                        }
+                        div { class: "span-2 form-grid",
+                            label { class: "field",
+                                span { "{tr(\"cash\")}" }
+                                input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_cash}", oninput: move |event| pay_cash.set(event.value()) }
+                            }
+                            label { class: "field",
+                                span { "{tr(\"card\")}" }
+                                input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_card}", oninput: move |event| pay_card.set(event.value()) }
+                            }
+                            label { class: "field",
+                                span { "{tr(\"bank\")}" }
+                                input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_bank}", oninput: move |event| pay_bank.set(event.value()) }
+                            }
+                            label { class: "field",
+                                span { "{tr(\"wallet\")}" }
+                                input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{pay_wallet}", oninput: move |event| pay_wallet.set(event.value()) }
                             }
                         }
                         label { class: "field",
@@ -313,6 +417,16 @@ pub fn StockAuthorizationPage() -> Element {
                                 dir: "ltr",
                                 value: "{expiry_hours}",
                                 oninput: move |event| expiry_hours.set(event.value()),
+                            }
+                        }
+                        label { class: "field",
+                            span { "{tr(\"uses_per_key\")}" }
+                            input {
+                                r#type: "number",
+                                min: "1",
+                                dir: "ltr",
+                                value: "{max_uses}",
+                                oninput: move |event| max_uses.set(event.value()),
                             }
                         }
                         label { class: "field",
@@ -400,6 +514,12 @@ pub fn StockAuthorizationPage() -> Element {
                 }
             }
         }
+        if let Some(data) = purchase_receipt.read().clone() {
+            PurchaseReceiptModal {
+                data,
+                on_close: move |_| purchase_receipt.set(None),
+            }
+        }
     }
 }
 
@@ -423,7 +543,8 @@ fn KeyRow(item: StockAuthorizationKey, on_revoke: EventHandler<i64>) -> Element 
             td { dir: "ltr", "#{key.id}" }
             td { "{key.cashier_id}" }
             td {
-                div { dir: "ltr", "{key.used_lines} / {key.used_quantity}" }
+                div { dir: "ltr", "{key.used_count} / {key.max_uses}" }
+                div { class: "muted small", dir: "ltr", "{key.used_lines} / {key.used_quantity}" }
                 if let Some(names) = &key.used_products {
                     div { class: "muted small", "{names}" }
                 }

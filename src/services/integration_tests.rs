@@ -226,12 +226,18 @@ fn last_active_admin_cannot_be_demoted() {
 }
 
 #[test]
-fn stock_authorization_is_capped_single_use_and_cashier_bound() {
+fn stock_authorization_is_multi_use_cashier_bound_and_requires_funds() {
     let mut fixture = setup();
     let product = create_product(&fixture.db, &fixture.actor, 1_000, 0);
     let second = create_product(&fixture.db, &fixture.actor, 500, 0);
     let cashier = create_cashier(&fixture, "sara", SECOND_USER_PASSWORD);
     let admin = fixture.actor;
+    crate::services::treasury::initialize(
+        &admin,
+        &fixture.db,
+        &[(crate::domain::treasury::TreasuryMethod::Cash, 10_000)],
+    )
+    .expect("initialize treasury");
     let expires = crate::platform::clock::now_ms() + 60_000;
     let generated = crate::services::stock_authorization::generate(
         &admin,
@@ -241,6 +247,7 @@ fn stock_authorization_is_capped_single_use_and_cashier_bound() {
         cashier.id,
         expires,
         2,
+        1,
     )
     .expect("generate keys");
     let code = generated[0].code.clone();
@@ -253,7 +260,23 @@ fn stock_authorization_is_capped_single_use_and_cashier_bound() {
         &fixture.hasher,
         &code,
         "stock delivered",
-        &[(product.id, 3), (second.id, 2)],
+        &[
+            crate::domain::treasury::PurchaseLineInput {
+                product_id: product.id,
+                quantity: 3,
+                unit_cost_minor: 1_000,
+            },
+            crate::domain::treasury::PurchaseLineInput {
+                product_id: second.id,
+                quantity: 2,
+                unit_cost_minor: 500,
+            },
+        ],
+        &[crate::domain::treasury::PurchasePayment {
+            source_kind: crate::domain::treasury::PurchaseSourceKind::PosComponent,
+            method: crate::domain::treasury::TreasuryMethod::Cash,
+            amount_minor: 4_000,
+        }],
     )
     .expect("consume key");
     assert_eq!(updated.lines.len(), 2);
@@ -271,13 +294,41 @@ fn stock_authorization_is_capped_single_use_and_cashier_bound() {
         2
     );
 
+    crate::services::stock_authorization::consume(
+        &cashier_actor,
+        &fixture.db,
+        &fixture.hasher,
+        &code,
+        "second use",
+        &[crate::domain::treasury::PurchaseLineInput {
+            product_id: product.id,
+            quantity: 1,
+            unit_cost_minor: 1_000,
+        }],
+        &[crate::domain::treasury::PurchasePayment {
+            source_kind: crate::domain::treasury::PurchaseSourceKind::PosComponent,
+            method: crate::domain::treasury::TreasuryMethod::Cash,
+            amount_minor: 1_000,
+        }],
+    )
+    .expect("second use");
+
     let reused = crate::services::stock_authorization::consume(
         &cashier_actor,
         &fixture.db,
         &fixture.hasher,
         &code,
         "reuse",
-        &[(product.id, 1)],
+        &[crate::domain::treasury::PurchaseLineInput {
+            product_id: product.id,
+            quantity: 1,
+            unit_cost_minor: 1_000,
+        }],
+        &[crate::domain::treasury::PurchasePayment {
+            source_kind: crate::domain::treasury::PurchaseSourceKind::PosComponent,
+            method: crate::domain::treasury::TreasuryMethod::Cash,
+            amount_minor: 1_000,
+        }],
     )
     .unwrap_err();
     assert_eq!(reused.key, "error.stock_key_used");
@@ -356,6 +407,54 @@ fn product_deletion_preserves_sale_and_stock_history_and_blocks_returns() {
         .unwrap_err()
         .key,
         "error.sku_taken"
+    );
+}
+
+#[test]
+fn split_funded_restock_updates_treasury_cost_and_shift_cash() {
+    let fixture = setup();
+    let product = create_product(&fixture.db, &fixture.actor, 2_000, 0);
+    crate::services::treasury::initialize(
+        &fixture.actor,
+        &fixture.db,
+        &[(crate::domain::treasury::TreasuryMethod::Cash, 5_000)],
+    )
+    .unwrap();
+    let purchase_id = crate::services::purchases::restock(
+        &fixture.actor,
+        &fixture.db,
+        &[crate::domain::treasury::PurchaseLineInput {
+            product_id: product.id,
+            quantity: 2,
+            unit_cost_minor: 1_500,
+        }],
+        &[
+            crate::domain::treasury::PurchasePayment {
+                source_kind: crate::domain::treasury::PurchaseSourceKind::PosComponent,
+                method: crate::domain::treasury::TreasuryMethod::Cash,
+                amount_minor: 1_000,
+            },
+            crate::domain::treasury::PurchasePayment {
+                source_kind: crate::domain::treasury::PurchaseSourceKind::External,
+                method: crate::domain::treasury::TreasuryMethod::Bank,
+                amount_minor: 2_000,
+            },
+        ],
+        Some("supplier"),
+        None,
+    )
+    .unwrap();
+    assert!(purchase_id > 0);
+    let updated = catalog::find_product(&fixture.db, product.id).unwrap();
+    assert_eq!(updated.stock_qty, 2);
+    assert_eq!(updated.cost_minor, 1_500);
+    let summary = crate::services::treasury::summary(&fixture.actor, &fixture.db).unwrap();
+    assert_eq!(summary.cash_minor, 4_000);
+    let conn = fixture.db.lock().unwrap();
+    let shift = crate::data::shifts::current_open(&conn).unwrap().unwrap();
+    assert_eq!(
+        crate::data::shifts::compute_expected_cash(&conn, shift.id).unwrap(),
+        4_000
     );
 }
 

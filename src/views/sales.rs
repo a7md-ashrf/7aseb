@@ -32,6 +32,7 @@ pub fn SalesPage() -> Element {
     let state = use_context::<AppState>();
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
+    let is_admin = state.is_admin();
     let symbol = state.settings.read().currency_symbol.clone();
 
     let mut input = use_signal(Filters::default);
@@ -138,16 +139,18 @@ pub fn SalesPage() -> Element {
                             oninput: move |event| input.with_mut(|filter| filter.to = event.value()),
                         }
                     }
-                    label { class: "field",
-                        span { "{tr(\"user\")}" }
-                        select {
-                            value: input.read().cashier_id.map(|id| id.to_string()).unwrap_or_default(),
-                            onchange: move |event| {
-                                input.with_mut(|filter| filter.cashier_id = event.value().parse::<i64>().ok());
-                            },
-                            option { value: "", "{tr(\"all_users\")}" }
-                            for user in users.iter() {
-                                option { key: "{user.id}", value: "{user.id}", "{user.display_name}" }
+                    if is_admin {
+                        label { class: "field",
+                            span { "{tr(\"user\")}" }
+                            select {
+                                value: input.read().cashier_id.map(|id| id.to_string()).unwrap_or_default(),
+                                onchange: move |event| {
+                                    input.with_mut(|filter| filter.cashier_id = event.value().parse::<i64>().ok());
+                                },
+                                option { value: "", "{tr(\"all_users\")}" }
+                                for user in users.iter() {
+                                    option { key: "{user.id}", value: "{user.id}", "{user.display_name}" }
+                                }
                             }
                         }
                     }

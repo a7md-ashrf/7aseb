@@ -37,13 +37,14 @@ pub fn dashboard(actor: &Actor, db: &Db) -> AppResult<DashboardStats> {
     let now = now_ms();
     let (from, to) = day_range_utc(now);
     let conn = db.lock()?;
+    let cashier = crate::services::users::scoped_report_user(&conn, actor, None)?;
     let (today_sales_count, today_gross_minor, today_tax_minor, today_discount_minor) =
-        sales_repo::range_totals(&conn, from, to, None)?;
-    let (today_net_minor, today_net_tax_minor) = sales_repo::net_totals(&conn, from, to, None)?;
+        sales_repo::range_totals(&conn, from, to, cashier)?;
+    let (today_net_minor, today_net_tax_minor) = sales_repo::net_totals(&conn, from, to, cashier)?;
     let (today_refunds_count, today_refund_total_minor, _) =
-        returns_repo::range_total(&conn, from, to, None)?;
+        returns_repo::range_total(&conn, from, to, cashier)?;
     let (today_debt_cash_collections_minor, today_debt_card_collections_minor) =
-        crate::data::debts::collections_range(&conn, from, to, None)?;
+        crate::data::debts::collections_range(&conn, from, to, cashier)?;
     let total_outstanding_debt_minor = crate::data::debts::total_outstanding(&conn, None)?;
     let active_shift = shifts::current_open(&conn)?;
     let active_shift_expected_cash_minor = match &active_shift {
@@ -85,12 +86,13 @@ pub struct SalesReportFilter {
 pub fn sales_report(actor: &Actor, db: &Db, filter: SalesReportFilter) -> AppResult<Vec<Sale>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
+    let cashier_id = crate::services::users::scoped_report_user(&conn, actor, filter.cashier_id)?;
     sales_repo::list(
         &conn,
         &SaleFilter {
             from: filter.from,
             to: filter.to,
-            cashier_id: filter.cashier_id,
+            cashier_id,
             shift_id: filter.shift_id,
             payment: filter.payment,
             status: filter.status,
@@ -104,6 +106,9 @@ pub fn sales_report(actor: &Actor, db: &Db, filter: SalesReportFilter) -> AppRes
 pub fn returns_report(actor: &Actor, db: &Db, filter: ReturnFilter) -> AppResult<Vec<Return>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
+    let cashier_id = crate::services::users::scoped_report_user(&conn, actor, filter.cashier_id)?;
+    let mut filter = filter;
+    filter.cashier_id = cashier_id;
     returns_repo::list(&conn, &filter)
 }
 
@@ -147,6 +152,7 @@ pub fn profit(
 ) -> AppResult<i64> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
+    let cashier_id = crate::services::users::scoped_report_user(&conn, actor, cashier_id)?;
     sales_repo::profit_range(&conn, from, to, cashier_id)
 }
 
@@ -163,6 +169,9 @@ pub fn audit_events(
 ) -> AppResult<Vec<audit::AuditEvent>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
+    let actor_id = crate::services::users::scoped_report_user(&conn, actor, filter.actor_id)?;
+    let mut filter = filter;
+    filter.actor_id = actor_id;
     audit::list(&conn, &filter)
 }
 
@@ -173,12 +182,19 @@ pub fn auth_events(
 ) -> AppResult<Vec<audit::AuthEventRow>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
-    audit::list_auth_events(&conn, filter)
+    let actor_id = crate::services::users::scoped_report_user(&conn, actor, filter.actor_id)?;
+    let mut filter = filter.clone();
+    filter.actor_id = actor_id;
+    audit::list_auth_events(&conn, &filter)
 }
 
 pub fn users_for_filter(actor: &Actor, db: &Db) -> AppResult<Vec<User>> {
     crate::services::users::require_active_user(db, actor)?;
     let conn = db.lock()?;
+    let current = users::verify_actor(&conn, actor)?;
+    if !current.role.is_admin() {
+        return Ok(Vec::new());
+    }
     users::list(&conn)
 }
 
@@ -344,7 +360,7 @@ pub fn shifts_csv(summaries: &[ShiftSummary]) -> String {
             csv_escape(&shift.user_name),
             csv_escape(&format_datetime(shift.started_at)),
             csv_escape(&shift.ended_at.map(format_datetime).unwrap_or_default()),
-            csv_amount(shift.opening_float_minor),
+            csv_amount(shift.opening_cash_snapshot_minor),
             csv_amount(summary.cash_sales_minor),
             csv_amount(summary.card_sales_minor),
             csv_amount(summary.credit_sales_minor),

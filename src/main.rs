@@ -84,6 +84,7 @@ fn App() -> Element {
             onkeydown: move |_| state.touch(),
             views::shell::RestartGate { Router::<Route> {} }
             components::ui::ToastHost {}
+            components::ui::PosWatermark {}
         }
     }
 }

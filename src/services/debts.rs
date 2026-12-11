@@ -244,7 +244,8 @@ pub(crate) fn create_for_sale(
         None,
     )?;
     if deposit > 0 {
-        debts::insert_entry(
+        let shift_id = actor.require_shift()?;
+        let payment_entry = debts::insert_entry(
             tx,
             debt_id,
             DebtEntryType::Payment,
@@ -255,10 +256,26 @@ pub(crate) fn create_for_sale(
             change,
             None,
             actor.user_id,
-            actor.require_shift()?,
+            shift_id,
             now,
             None,
         )?;
+        if let Some(treasury_method) = method.and_then(crate::services::treasury::payment_method) {
+            crate::data::treasury::post(
+                tx,
+                treasury_method,
+                deposit,
+                crate::domain::treasury::TreasuryEntryType::DebtCollection,
+                Some(shift_id),
+                Some(actor.user_id),
+                None,
+                None,
+                Some(payment_entry),
+                None,
+                Some("Credit sale deposit"),
+                now,
+            )?;
+        }
         audit::log(
             tx,
             Some(actor.user_id),
@@ -344,7 +361,7 @@ pub fn pay(
         let balance = outstanding
             .checked_sub(amount_minor)
             .ok_or_else(|| AppError::new("error.debt_overpayment"))?;
-        debts::insert_entry(
+        let payment_entry = debts::insert_entry(
             tx,
             debt_id,
             DebtEntryType::Payment,
@@ -359,6 +376,22 @@ pub fn pay(
             now,
             Some(client_operation_id.trim()),
         )?;
+        if let Some(treasury_method) = crate::services::treasury::payment_method(method) {
+            crate::data::treasury::post(
+                tx,
+                treasury_method,
+                amount_minor,
+                crate::domain::treasury::TreasuryEntryType::DebtCollection,
+                Some(shift_id),
+                Some(actor.user_id),
+                None,
+                None,
+                Some(payment_entry),
+                None,
+                Some("Debt payment"),
+                now,
+            )?;
+        }
         debts::set_outstanding(tx, debt_id, debt.principal_minor, balance)?;
         audit::log(
             tx,
@@ -436,6 +469,22 @@ pub(crate) fn apply_credit_return(
             monetary,
             None,
         )?;
+        if let Some(treasury_method) = crate::services::treasury::payment_method(method) {
+            crate::data::treasury::post(
+                tx,
+                treasury_method,
+                -monetary,
+                crate::domain::treasury::TreasuryEntryType::Refund,
+                Some(actor.require_shift()?),
+                Some(actor.user_id),
+                None,
+                Some(return_id),
+                None,
+                None,
+                Some("Credit return monetary refund"),
+                now,
+            )?;
+        }
     }
     Ok((reduction, monetary))
 }

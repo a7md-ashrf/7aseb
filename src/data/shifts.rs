@@ -4,8 +4,9 @@ use crate::domain::errors::{AppError, AppResult};
 use crate::domain::shift::{Shift, ShiftSummary};
 
 const SHIFT_COLUMNS: &str = "s.id, s.user_id, u.display_name, u.username, s.started_at, s.ended_at,
-    s.is_open, s.opening_float_minor, s.counted_cash_minor, s.expected_cash_minor,
-    s.variance_minor, s.close_note, s.end_reason, s.ended_by_user_id, s.last_activity_at";
+    s.is_open, s.opening_float_minor, s.opening_cash_snapshot_minor, s.counted_cash_minor,
+    s.expected_cash_minor, s.variance_minor, s.close_note, s.end_reason,
+    s.ended_by_user_id, s.last_activity_at";
 
 fn map_shift(row: &rusqlite::Row<'_>) -> rusqlite::Result<Shift> {
     Ok(Shift {
@@ -17,13 +18,14 @@ fn map_shift(row: &rusqlite::Row<'_>) -> rusqlite::Result<Shift> {
         ended_at: row.get(5)?,
         is_open: row.get::<_, i64>(6)? == 1,
         opening_float_minor: row.get(7)?,
-        counted_cash_minor: row.get(8)?,
-        expected_cash_minor: row.get(9)?,
-        variance_minor: row.get(10)?,
-        close_note: row.get(11)?,
-        end_reason: row.get(12)?,
-        ended_by_user_id: row.get(13)?,
-        last_activity_at: row.get(14)?,
+        opening_cash_snapshot_minor: row.get(8)?,
+        counted_cash_minor: row.get(9)?,
+        expected_cash_minor: row.get(10)?,
+        variance_minor: row.get(11)?,
+        close_note: row.get(12)?,
+        end_reason: row.get(13)?,
+        ended_by_user_id: row.get(14)?,
+        last_activity_at: row.get(15)?,
     })
 }
 
@@ -46,14 +48,17 @@ pub fn find(conn: &Connection, id: i64) -> AppResult<Option<Shift>> {
         .map_err(AppError::from)
 }
 
-pub fn open(conn: &Connection, user_id: i64, opening_float_minor: i64, now: i64) -> AppResult<i64> {
+pub fn open(conn: &Connection, user_id: i64, now: i64) -> AppResult<i64> {
     if current_open(conn)?.is_some() {
         return Err(AppError::new("auth.active_shift"));
     }
+    let cash_snapshot =
+        crate::data::treasury::balance(conn, crate::domain::treasury::TreasuryMethod::Cash)?;
     conn.execute(
-        "INSERT INTO shifts(user_id, started_at, is_open, opening_float_minor, last_activity_at)
-         VALUES (?1, ?2, 1, ?3, ?2)",
-        params![user_id, now, opening_float_minor.max(0)],
+        "INSERT INTO shifts(user_id, started_at, is_open, opening_float_minor,
+             opening_cash_snapshot_minor, last_activity_at)
+         VALUES (?1, ?2, 1, 0, ?3, ?2)",
+        params![user_id, now, cash_snapshot],
     )
     .map_err(AppError::from)?;
     crate::data::db::touch_last_seen(conn, now)?;
@@ -70,35 +75,16 @@ pub fn touch(conn: &Connection, shift_id: i64, now: i64) -> AppResult<()> {
 }
 
 pub fn compute_expected_cash(conn: &Connection, shift_id: i64) -> AppResult<i64> {
-    let opening: i64 = conn
+    let snapshot: i64 = conn
         .query_row(
-            "SELECT opening_float_minor FROM shifts WHERE id = ?1",
+            "SELECT opening_cash_snapshot_minor FROM shifts WHERE id = ?1",
             [shift_id],
             |row| row.get(0),
         )
         .map_err(AppError::from)?;
-    let cash_sales: i64 = conn
-        .query_row(
-            "SELECT COALESCE(CAST(SUM(total_minor) AS INTEGER), 0) FROM sales
-             WHERE shift_id = ?1 AND payment_method = 'cash'",
-            [shift_id],
-            |row| row.get(0),
-        )
-        .map_err(AppError::from)?;
-    let cash_refunds: i64 = conn
-        .query_row(
-            "SELECT COALESCE(CAST(SUM(rs.amount_minor) AS INTEGER), 0)
-             FROM return_settlements rs JOIN returns r ON r.id = rs.return_id
-             WHERE r.shift_id = ?1 AND rs.kind = 'cash'",
-            [shift_id],
-            |row| row.get(0),
-        )
-        .map_err(AppError::from)?;
-    let (cash_collections, _) = crate::data::debts::collections_for_shift(conn, shift_id)?;
-    opening
-        .checked_add(cash_sales)
-        .and_then(|value| value.checked_add(cash_collections))
-        .and_then(|value| value.checked_sub(cash_refunds))
+    let movement = crate::data::treasury::shift_cash_delta(conn, shift_id)?;
+    snapshot
+        .checked_add(movement)
         .ok_or_else(|| AppError::new("error.numeric_overflow"))
 }
 
@@ -274,12 +260,7 @@ pub fn summary(conn: &Connection, shift: Shift) -> AppResult<ShiftSummary> {
         .map_err(AppError::from)?;
     let (debt_cash_collections, debt_card_collections) =
         crate::data::debts::collections_for_shift(conn, shift.id)?;
-    let recomputed_expected = shift
-        .opening_float_minor
-        .checked_add(cash_sales)
-        .and_then(|value| value.checked_add(debt_cash_collections))
-        .and_then(|value| value.checked_sub(cash_refunds))
-        .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
+    let recomputed_expected = compute_expected_cash(conn, shift.id)?;
     // Closed shifts keep the values recorded at close time. Recomputing them
     // could silently change history if later returns reference this shift in a
     // restored/edited database.
@@ -300,6 +281,7 @@ pub fn summary(conn: &Connection, shift: Shift) -> AppResult<ShiftSummary> {
             })
             .transpose()?
     };
+    let purchase_cash_minor = crate::data::treasury::shift_purchase_cash(conn, shift.id)?;
     Ok(ShiftSummary {
         shift,
         sales_count,
@@ -310,6 +292,7 @@ pub fn summary(conn: &Connection, shift: Shift) -> AppResult<ShiftSummary> {
         debt_cash_collections_minor: debt_cash_collections,
         debt_card_collections_minor: debt_card_collections,
         debt_return_reductions_minor: debt_return_reductions,
+        purchase_cash_minor,
         refunds_count,
         refunds_total_minor: refunds_total,
         cash_refunds_minor: cash_refunds,

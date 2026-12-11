@@ -4,7 +4,6 @@ use dioxus::router::Navigator;
 use crate::app::AppState;
 use crate::components::ui::{FieldError, Icon, Modal};
 use crate::domain::errors::AppError;
-use crate::domain::money::parse_amount;
 use crate::domain::shift::Shift;
 use crate::i18n::{t, Language};
 use crate::routes::Route;
@@ -268,10 +267,8 @@ pub fn LoginForm() -> Element {
     let navigator = use_navigator();
     let lang = state.lang();
     let tr = move |key: &str| t(lang, key);
-    let cash_drawer = state.settings.read().cash_drawer_enabled;
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
-    let mut opening_float = use_signal(|| "0".to_string());
     let mut show_password = use_signal(|| false);
     let mut error = use_signal(|| Option::<String>::None);
     let mut active_shift = use_signal(|| Option::<Shift>::None);
@@ -280,15 +277,7 @@ pub fn LoginForm() -> Element {
     let mut do_login = move || {
         error.set(None);
         approval_error.set(None);
-        let float_minor = if cash_drawer {
-            let Some(float) = parse_amount(&opening_float.read()) else {
-                error.set(Some(tr("error.invalid_amount").to_string()));
-                return;
-            };
-            float.minor()
-        } else {
-            0
-        };
+        let float_minor = 0;
         let name = username.read().clone();
         let secret = password.read().clone();
         spawn(async move {
@@ -314,15 +303,7 @@ pub fn LoginForm() -> Element {
 
     let force_end = move |_| {
         approval_error.set(None);
-        let float_minor = if cash_drawer {
-            let Some(float) = parse_amount(&opening_float.read()) else {
-                approval_error.set(Some(tr("error.invalid_amount").to_string()));
-                return;
-            };
-            float.minor()
-        } else {
-            0
-        };
+        let float_minor = 0;
         let name = username.read().clone();
         let secret = password.read().clone();
         spawn(async move {
@@ -402,19 +383,6 @@ pub fn LoginForm() -> Element {
                                 "{tr(\"show_password\")}"
                             }
                         }
-                    }
-                }
-                if cash_drawer {
-                    label { class: "field",
-                        span { "{tr(\"opening_float\")}" }
-                        input {
-                            r#type: "text",
-                            inputmode: "numeric",
-                            dir: "ltr",
-                            value: "{opening_float}",
-                            oninput: move |event| opening_float.set(event.value()),
-                        }
-                        small { class: "field-hint", "{tr(\"opening_float_hint\")}" }
                     }
                 }
                 FieldError { message: error.read().clone() }

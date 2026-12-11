@@ -43,6 +43,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0009_versatile_stock_keys_and_category_delete",
         include_str!("migrations/0009_versatile_stock_keys_and_category_delete.sql"),
     ),
+    (
+        "0010_unified_treasury_and_purchases",
+        include_str!("migrations/0010_unified_treasury_and_purchases.sql"),
+    ),
+    (
+        "0011_stock_key_usage_limits",
+        include_str!("migrations/0011_stock_key_usage_limits.sql"),
+    ),
 ];
 
 /// Thread-safe handle to the single local SQLite connection.
@@ -615,6 +623,15 @@ pub fn validate_backup_file(path: &Path) -> AppResult<()> {
     }
     if applied.contains("0009_versatile_stock_keys_and_category_delete") {
         required_tables.push("stock_key_usage_lines");
+    }
+    if applied.contains("0010_unified_treasury_and_purchases") {
+        required_tables.extend([
+            "treasury_accounts",
+            "treasury_ledger_entries",
+            "stock_purchases",
+            "stock_purchase_lines",
+            "stock_purchase_payments",
+        ]);
     }
     if applied.contains("0007_rbac_stock_and_receivables") {
         let user_count: i64 = conn
