@@ -24,8 +24,9 @@ jobs:
       - name: Package curated Windows outputs
         shell: pwsh
         run: |
-          # Include the standalone executable and the NSIS installer, but not
-          # the _staging duplicate or compiled dependencies/intermediates.
+          # Include the standalone executable, its required hashed assets, and
+          # the NSIS installer. Skip the _staging duplicate executable and
+          # compiled dependencies/intermediates.
           $staging = Join-Path $PWD 'release-files'
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
           $candidates = Get-ChildItem -Path target\dx -Recurse -File -Filter haseb.exe |
@@ -34,6 +35,14 @@ jobs:
           if (-not $exe) { $exe = $candidates | Select-Object -First 1 }
           if (-not $exe) { throw "No standalone haseb.exe found under target\dx" }
           Copy-Item $exe.FullName (Join-Path $staging 'haseb.exe') -Force
+          $assets = Get-ChildItem -Path target\dx -Recurse -Directory -Filter assets |
+            Where-Object { $_.FullName -match '\\_staging\\assets$' } | Select-Object -First 1
+          if (-not $assets) {
+            $assets = Get-ChildItem -Path target\dx -Recurse -Directory -Filter assets |
+              Select-Object -First 1
+          }
+          if (-not $assets) { throw "No bundled assets directory found under target\dx" }
+          Copy-Item $assets.FullName (Join-Path $staging 'assets') -Recurse -Force
           $installers = Get-ChildItem -Path target\dx -Recurse -File -Filter *.exe |
             Where-Object { $_.DirectoryName -match '\\nsis$' -and $_.Name -notmatch '^haseb\.exe$' }
           foreach ($installer in $installers) {
