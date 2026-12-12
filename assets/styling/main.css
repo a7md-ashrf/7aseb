@@ -1288,28 +1288,29 @@ textarea::placeholder {
 }
 
 .pos-watermark {
-  position: fixed;
-  inset-block-end: 8px;
-  inset-inline-end: 12px;
-  z-index: 30;
-  max-width: 280px;
-  padding: 5px 9px;
-  border: 1px solid var(--brand-200);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.82);
-  color: var(--brand-700);
-  font-size: 0.72rem;
+  display: block;
+  margin: 0 8px 14px;
+  padding: 7px 10px;
+  border: 1px solid rgba(181, 191, 250, 0.38);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--brand-200);
+  font-size: 0.7rem;
   font-weight: 600;
-  opacity: 0.45;
-  overflow-wrap: anywhere;
+  line-height: 1.35;
+  text-align: center;
   text-decoration: none;
-  pointer-events: auto;
-  box-shadow: var(--shadow-card);
+  overflow-wrap: anywhere;
+  direction: ltr;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.pos-watermark:hover {
-  opacity: 0.55;
-  text-decoration: underline;
+.pos-watermark:hover,
+.pos-watermark:focus-visible {
+  border-color: var(--brand-400);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  text-decoration: none;
 }
 
 /* ---------- Tables ---------- */

@@ -17,31 +17,40 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install Dioxus CLI
         run: cargo install dioxus-cli --version 0.7.10 --locked
+      - name: Build desktop app
+        run: dx build --release --platform desktop
       - name: Bundle desktop app
         run: dx bundle --release --platform desktop
-      - name: Package standalone Windows executable
+      - name: Package curated Windows outputs
         shell: pwsh
         run: |
-          # Ship only the outer app executable. The NSIS folder contains a
-          # second copy under _staging plus the large installer, which must not
-          # be part of this lightweight unsigned bundle.
+          # Include the standalone executable and the NSIS installer, but not
+          # the _staging duplicate or compiled dependencies/intermediates.
+          $staging = Join-Path $PWD 'release-files'
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
           $candidates = Get-ChildItem -Path target\dx -Recurse -File -Filter haseb.exe |
             Where-Object { $_.FullName -notmatch '\\_staging\\' }
           $exe = $candidates | Where-Object { $_.FullName -match '\\release\\' } | Select-Object -First 1
           if (-not $exe) { $exe = $candidates | Select-Object -First 1 }
           if (-not $exe) { throw "No standalone haseb.exe found under target\dx" }
-          Compress-Archive -Path $exe.FullName -DestinationPath 7aseb-windows-unsigned.zip -Force
-          Get-Item 7aseb-windows-unsigned.zip | Format-List Name, Length
-          Get-ChildItem $exe.DirectoryName -File | Format-Table Name, Length
+          Copy-Item $exe.FullName (Join-Path $staging 'haseb.exe') -Force
+          $installers = Get-ChildItem -Path target\dx -Recurse -File -Filter *.exe |
+            Where-Object { $_.DirectoryName -match '\\nsis$' -and $_.Name -notmatch '^haseb\.exe$' }
+          foreach ($installer in $installers) {
+            Copy-Item $installer.FullName (Join-Path $staging $installer.Name) -Force
+          }
+          Compress-Archive -Path "$staging\*" -DestinationPath 7aseb-windows-release.zip -Force
+          Get-Item 7aseb-windows-release.zip | Format-List Name, Length
+          Get-ChildItem $staging | Format-Table Name, Length
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: 7aseb-windows-unsigned
-          path: 7aseb-windows-unsigned.zip
+          name: 7aseb-windows-release
+          path: 7aseb-windows-release.zip
           if-no-files-found: error
-      - name: Attach bundle to GitHub Release
+      - name: Attach curated outputs to GitHub Release
         if: github.event_name == 'release'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" 7aseb-windows-unsigned.zip --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" 7aseb-windows-release.zip --clobber

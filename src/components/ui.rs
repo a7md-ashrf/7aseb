@@ -251,7 +251,7 @@ pub fn FieldError(#[props(default)] message: Option<String>) -> Element {
 pub const TOAST_TTL_MS: u64 = 4_000;
 
 pub const GITHUB_PROFILE_URL: &str = "https://www.github.com/a7md-ashrf/a7mdashrf.io";
-pub const GITHUB_PROFILE_LABEL: &str = "www.github.com/a7md-ashrf/a7mdashrf.io";
+pub const GITHUB_PROFILE_LABEL: &str = "github.com/a7md-ashrf/a7mdashrf.io";
 
 #[component]
 pub fn PosWatermark() -> Element {

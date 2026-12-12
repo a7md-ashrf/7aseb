@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::app::AppState;
-use crate::components::ui::{Icon, LanguageToggle};
+use crate::components::ui::{Icon, LanguageToggle, PosWatermark};
 use crate::routes::Route;
 
 const LOGO: Asset = asset!("/assets/7-logo.png");
@@ -59,6 +59,7 @@ pub fn Sidebar() -> Element {
                     span { "{state.settings.read().store_name}" }
                 }
             }
+            PosWatermark {}
             nav { class: "sidebar-nav",
                 p { class: "nav-group-label", "{tr(\"nav.selling\")}" }
                 NavItem {
