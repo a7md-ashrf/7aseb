@@ -161,13 +161,6 @@ pub fn DashboardPage() -> Element {
                                             }
                                         }
                                     }
-                                    div { class: "shift-mini-cash",
-                                        span { class: "muted small", "{tr(\"expected_cash\")}" }
-                                        MoneyText {
-                                            minor: data.active_shift_expected_cash_minor.unwrap_or(0),
-                                            symbol: symbol.clone(),
-                                        }
-                                    }
                                     Link {
                                         to: Route::ShiftPage {},
                                         class: "btn btn-secondary btn-sm",

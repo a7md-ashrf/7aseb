@@ -55,6 +55,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0012_single_treasury_balance",
         include_str!("migrations/0012_single_treasury_balance.sql"),
     ),
+    (
+        "0013_stock_key_usage_guard",
+        include_str!("migrations/0013_stock_key_usage_guard.sql"),
+    ),
+    (
+        "0014_drop_treasury_projection",
+        include_str!("migrations/0014_drop_treasury_projection.sql"),
+    ),
 ];
 
 /// Thread-safe handle to the single local SQLite connection.
@@ -511,16 +519,16 @@ pub fn check_app_invariants(conn: &Connection) -> AppResult<Vec<String>> {
                        WHERE rs.return_id = r.id), 0)",
         ),
         (
-            "treasury_balance_mismatch",
-            "SELECT COUNT(*) FROM treasury_balance b WHERE b.balance_minor <>
-             COALESCE((SELECT balance_after_minor FROM treasury_ledger_entries
-                       ORDER BY id DESC LIMIT 1), 0)",
-        ),
-        (
             "purchase_payment_mismatch",
             "SELECT COUNT(*) FROM stock_purchases p WHERE p.total_cost_minor <>
              COALESCE((SELECT SUM(pp.amount_minor) FROM stock_purchase_payments pp
                        WHERE pp.purchase_id = p.id), 0)",
+        ),
+        (
+            "purchase_line_total_mismatch",
+            "SELECT COUNT(*) FROM stock_purchases p WHERE p.total_cost_minor <>
+             COALESCE((SELECT SUM(pl.total_cost_minor) FROM stock_purchase_lines pl
+                       WHERE pl.purchase_id = p.id), 0)",
         ),
         (
             "stock_key_usage_mismatch",
@@ -653,9 +661,11 @@ pub fn validate_backup_file(path: &Path) -> AppResult<()> {
             "stock_purchase_lines",
             "stock_purchase_payments",
         ]);
-        if applied.contains("0012_single_treasury_balance") {
+        if applied.contains("0012_single_treasury_balance")
+            && !applied.contains("0014_drop_treasury_projection")
+        {
             required_tables.push("treasury_balance");
-        } else {
+        } else if !applied.contains("0012_single_treasury_balance") {
             required_tables.push("treasury_accounts");
         }
     }

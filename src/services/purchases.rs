@@ -33,7 +33,12 @@ fn round_to_egp(value: i128) -> AppResult<i64> {
     i64::try_from(whole).map_err(|_| AppError::new("error.numeric_overflow"))
 }
 
-fn weighted_cost(old_stock: i64, old_cost: i64, quantity: i64, unit_cost: i64) -> AppResult<i64> {
+fn weighted_cost(
+    old_stock: i64,
+    old_cost: i64,
+    quantity: i64,
+    purchase_total: i128,
+) -> AppResult<i64> {
     let new_stock = old_stock
         .checked_add(quantity)
         .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
@@ -43,11 +48,8 @@ fn weighted_cost(old_stock: i64, old_cost: i64, quantity: i64, unit_cost: i64) -
     let old_value = (old_stock as i128)
         .checked_mul(old_cost as i128)
         .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
-    let new_value = (quantity as i128)
-        .checked_mul(unit_cost as i128)
-        .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
     let numerator = old_value
-        .checked_add(new_value)
+        .checked_add(purchase_total)
         .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
     let denominator = new_stock as i128;
     let average = numerator
@@ -100,17 +102,8 @@ pub(crate) fn record_purchase(
 
     let mut total_cost = 0i128;
     for product_id in &order {
-        let (quantity, cost) = aggregated[product_id];
-        let unit_cost = cost
-            .checked_add(quantity as i128 / 2)
-            .ok_or_else(|| AppError::new("error.numeric_overflow"))?
-            / quantity as i128;
         total_cost = total_cost
-            .checked_add(
-                (quantity as i128)
-                    .checked_mul(unit_cost)
-                    .ok_or_else(|| AppError::new("error.numeric_overflow"))?,
-            )
+            .checked_add(aggregated[product_id].1)
             .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
     }
     let total_cost =
@@ -189,7 +182,7 @@ pub(crate) fn record_purchase(
         products::set_cost(
             tx,
             product.id,
-            weighted_cost(product.stock_qty, product.cost_minor, quantity, unit_cost)?,
+            weighted_cost(product.stock_qty, product.cost_minor, quantity, cost_total)?,
             now,
         )?;
         recorded.push(RecordedPurchaseLine {

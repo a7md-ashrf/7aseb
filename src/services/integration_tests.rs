@@ -445,6 +445,50 @@ fn split_funded_restock_updates_treasury_cost_and_shift_cash() {
 }
 
 #[test]
+fn purchase_header_reconciles_with_exact_line_totals() {
+    let fixture = setup();
+    let product = create_product(&fixture.db, &fixture.actor, 1_000, 0);
+    crate::services::treasury::initialize(&fixture.actor, &fixture.db, 5_000).unwrap();
+    let purchase_id = crate::services::purchases::restock(
+        &fixture.actor,
+        &fixture.db,
+        &[
+            crate::domain::treasury::PurchaseLineInput {
+                product_id: product.id,
+                quantity: 1,
+                unit_cost_minor: 100,
+            },
+            crate::domain::treasury::PurchaseLineInput {
+                product_id: product.id,
+                quantity: 2,
+                unit_cost_minor: 200,
+            },
+        ],
+        &[crate::domain::treasury::PurchasePayment {
+            source_kind: crate::domain::treasury::PurchaseSourceKind::PosCash,
+            amount_minor: 500,
+        }],
+        None,
+        None,
+    )
+    .unwrap();
+    let conn = fixture.db.lock().unwrap();
+    let (header, lines, payments): (i64, i64, i64) = conn
+        .query_row(
+            "SELECT p.total_cost_minor,
+                    (SELECT SUM(total_cost_minor) FROM stock_purchase_lines WHERE purchase_id = p.id),
+                    (SELECT SUM(amount_minor) FROM stock_purchase_payments WHERE purchase_id = p.id)
+             FROM stock_purchases p WHERE p.id = ?1",
+            [purchase_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(header, 500);
+    assert_eq!(lines, header);
+    assert_eq!(payments, header);
+}
+
+#[test]
 fn damaged_return_is_refunded_without_restocking() {
     let fixture = setup();
     let product = create_product(&fixture.db, &fixture.actor, 1_000, 5);

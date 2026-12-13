@@ -68,6 +68,7 @@ impl From<rusqlite::Error> for AppError {
         // Map schema trigger aborts to stable keys (AUD-12 / 0005 / 0006).
         for (needle, key) in [
             ("last admin", "error.last_admin"),
+            ("stock key exhausted", "error.stock_key_used"),
             ("sale product missing", "error.product_missing"),
             ("stock product missing", "error.product_missing"),
             ("invalid shift bounds", "error.shift_invalid"),

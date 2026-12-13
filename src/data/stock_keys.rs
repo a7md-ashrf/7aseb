@@ -113,7 +113,8 @@ pub fn consume(conn: &Connection, key_id: i64, now: i64, shift_id: i64) -> AppRe
                  used_at = CASE WHEN used_count + 1 >= max_uses THEN ?1 ELSE used_at END,
                  used_shift_id = CASE WHEN used_count + 1 >= max_uses THEN ?2 ELSE used_shift_id END
              WHERE id = ?3 AND used_at IS NULL AND revoked_at IS NULL
-               AND used_count < max_uses",
+               AND (SELECT COUNT(DISTINCT use_batch) FROM stock_key_usage_lines u
+                    WHERE u.key_id = stock_authorization_keys.id) <= max_uses",
             params![now, shift_id, key_id],
         )
         .map_err(AppError::from)?;

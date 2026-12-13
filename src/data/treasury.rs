@@ -5,7 +5,10 @@ use crate::domain::treasury::{TreasuryEntry, TreasuryEntryType};
 
 pub fn balance(conn: &Connection) -> AppResult<i64> {
     conn.query_row(
-        "SELECT balance_minor FROM treasury_balance WHERE singleton = 1",
+        "SELECT COALESCE(
+            (SELECT balance_after_minor FROM treasury_ledger_entries ORDER BY id DESC LIMIT 1),
+            0
+         )",
         [],
         |row| row.get(0),
     )
@@ -59,11 +62,6 @@ pub fn post(
     if after < 0 {
         return Err(AppError::new("error.insufficient_pos_funds"));
     }
-    conn.execute(
-        "UPDATE treasury_balance SET balance_minor = ?1, updated_at = ?2 WHERE singleton = 1",
-        params![after, now],
-    )
-    .map_err(AppError::from)?;
     conn.execute(
         "INSERT INTO treasury_ledger_entries(
             delta_minor, balance_after_minor, entry_type, shift_id, actor_id,

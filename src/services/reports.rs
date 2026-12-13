@@ -25,7 +25,6 @@ pub struct DashboardStats {
     pub today_debt_card_collections_minor: i64,
     pub total_outstanding_debt_minor: i64,
     pub active_shift: Option<Shift>,
-    pub active_shift_expected_cash_minor: Option<i64>,
     pub low_stock_count: i64,
     pub total_products: i64,
     pub users_count: i64,
@@ -57,10 +56,6 @@ pub fn dashboard(actor: &Actor, db: &Db) -> AppResult<DashboardStats> {
         None => crate::data::debts::total_outstanding(&conn, None)?,
     };
     let active_shift = shifts::current_open(&conn)?;
-    let active_shift_expected_cash_minor = match &active_shift {
-        Some(shift) => Some(shifts::compute_expected_cash(&conn, shift.id)?),
-        None => None,
-    };
     Ok(DashboardStats {
         today_sales_count,
         today_gross_minor,
@@ -74,7 +69,6 @@ pub fn dashboard(actor: &Actor, db: &Db) -> AppResult<DashboardStats> {
         today_debt_card_collections_minor,
         total_outstanding_debt_minor,
         active_shift,
-        active_shift_expected_cash_minor,
         low_stock_count: products::low_stock_count(&conn)?,
         total_products: products::count(&conn, false)?,
         users_count: users::count_users(&conn)?,
@@ -374,9 +368,7 @@ pub fn shifts_csv(summaries: &[ShiftSummary]) -> String {
         "تحصيل ديون ببطاقة".into(),
         "تخفيض الدين".into(),
         "مرتجعات نقدية".into(),
-        "المتوقع".into(),
         "المعدود".into(),
-        "الفرق".into(),
         "الحالة".into(),
     ])];
     for summary in summaries {
@@ -394,12 +386,10 @@ pub fn shifts_csv(summaries: &[ShiftSummary]) -> String {
             csv_amount(summary.debt_card_collections_minor),
             csv_amount(summary.debt_return_reductions_minor),
             csv_amount(summary.cash_refunds_minor),
-            csv_amount(summary.expected_cash_minor),
             summary
                 .counted_cash_minor
                 .map(csv_amount)
                 .unwrap_or_default(),
-            summary.variance_minor.map(csv_amount).unwrap_or_default(),
             csv_escape(if shift.is_open {
                 "مفتوحة"
             } else {
