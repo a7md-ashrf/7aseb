@@ -116,7 +116,7 @@ pub fn StockAuthorizationPage() -> Element {
             generation_error.set(Some(tr("required")));
             return;
         };
-        let Ok(hours) = expiry_hours.read().trim().parse::<i64>() else {
+        let Some(hours) = crate::domain::text::parse_user_int(&expiry_hours.read()) else {
             generation_error.set(Some(tr("error.invalid_amount")));
             return;
         };
@@ -124,7 +124,7 @@ pub fn StockAuthorizationPage() -> Element {
             generation_error.set(Some(tr("error.invalid_amount")));
             return;
         };
-        let Ok(uses) = max_uses.read().trim().parse::<i64>() else {
+        let Some(uses) = crate::domain::text::parse_user_int(&max_uses.read()) else {
             generation_error.set(Some(tr("error.invalid_amount")));
             return;
         };
@@ -166,7 +166,7 @@ pub fn StockAuthorizationPage() -> Element {
                 consume_error.set(Some(tr("select_product")));
                 return;
             };
-            let Ok(quantity) = quantity.trim().parse::<i64>() else {
+            let Some(quantity) = crate::domain::text::parse_user_int(quantity) else {
                 consume_error.set(Some(tr("error.invalid_amount")));
                 return;
             };

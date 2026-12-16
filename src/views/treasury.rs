@@ -33,18 +33,19 @@ pub fn TreasurySetupPage() -> Element {
 
     rsx! {
         div { class: "page-stack",
-            PageHeader { title: tr("treasury"), subtitle: Some(tr("treasury_setup_hint")) }
-            SectionCard {
-                title: tr("treasury_change").to_string(),
-                div { class: "form-grid",
-                    label { class: "field span-2",
+            PageHeader { title: tr("treasury") }
+            div { class: "compact-form-card",
+                SectionCard {
+                    title: tr("treasury_change").to_string(),
+                    label { class: "field",
                         span { "{tr(\"total\")}" }
-                        input { r#type: "text", inputmode: "numeric", dir: "ltr", value: "{amount}", oninput: move |event| amount.set(event.value()) }
+                        input { r#type: "text", inputmode: "numeric", lang: "en", dir: "ltr", value: "{amount}", oninput: move |event| amount.set(event.value()) }
+                        span { class: "hint", "{tr(\"treasury_setup_hint\")}" }
                     }
-                }
-                FieldError { message: error.read().clone() }
-                div { class: "form-actions",
-                    button { class: "btn btn-primary", r#type: "button", onclick: move |_| submit(), "{tr(\"save\")}" }
+                    FieldError { message: error.read().clone() }
+                    div { class: "form-actions",
+                        button { class: "btn btn-primary", r#type: "button", onclick: move |_| submit(), "{tr(\"save\")}" }
+                    }
                 }
             }
         }

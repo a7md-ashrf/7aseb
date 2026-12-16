@@ -571,7 +571,7 @@ fn ReturnWorkspace(on_done: EventHandler<()>) -> Element {
                                                                 dir: "ltr",
                                                                 value: "{qty}",
                                                                 oninput: move |event| {
-                                                                    let value = event.value().parse::<i64>().unwrap_or(0);
+                                                                    let value = crate::domain::text::parse_user_int(&event.value()).unwrap_or(0);
                                                                     let value = value.clamp(0, remaining);
                                                                     quantities.with_mut(|map| set_quantity(map, line_id, value));
                                                                 },

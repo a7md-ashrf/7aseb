@@ -56,7 +56,7 @@ impl Draft {
 
     fn apply(&self, base: &Settings) -> Result<Settings, String> {
         let int = |value: &str, key: &str| -> Result<i64, String> {
-            value.trim().parse::<i64>().map_err(|_| key.to_string())
+            crate::domain::text::parse_user_int(value).ok_or_else(|| key.to_string())
         };
         let mut next = base.clone();
         next.store_name = self.store_name.trim().to_string();

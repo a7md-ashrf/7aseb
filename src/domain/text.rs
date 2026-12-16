@@ -1,3 +1,23 @@
+/// Convert Arabic-Indic and Extended Arabic-Indic digits to ASCII.
+pub fn normalize_digits(input: &str) -> String {
+    input
+        .chars()
+        .map(|ch| match ch {
+            '\u{0660}'..='\u{0669}' => char::from(b'0' + (ch as u32 - 0x0660) as u8),
+            '\u{06F0}'..='\u{06F9}' => char::from(b'0' + (ch as u32 - 0x06F0) as u8),
+            _ => ch,
+        })
+        .collect()
+}
+
+/// Parse a user-entered integer after digit normalization and comma removal.
+pub fn parse_user_int(input: &str) -> Option<i64> {
+    normalize_digits(input.trim())
+        .replace(',', "")
+        .parse::<i64>()
+        .ok()
+}
+
 /// Normalize text for search while preserving the original display value.
 ///
 /// - lowercases Latin text
@@ -76,6 +96,13 @@ mod tests {
         assert_eq!(normalize_search("مصطفى"), "مصطفي");
         assert_eq!(normalize_search("سبورةٌ"), "سبوره");
         assert_eq!(normalize_search("  Multiple   Spaces  "), "multiple spaces");
+    }
+
+    #[test]
+    fn normalizes_arabic_digits() {
+        assert_eq!(normalize_digits("١٢٣٤٥٦٧٨٩٠"), "1234567890");
+        assert_eq!(normalize_digits("۱۲۳"), "123");
+        assert_eq!(parse_user_int("١,٢٣٤"), Some(1234));
     }
 
     #[test]

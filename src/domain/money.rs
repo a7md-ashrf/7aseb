@@ -167,7 +167,8 @@ pub fn proportional_amount(total_minor: i64, remaining_qty: i64, take_qty: i64) 
 ///
 /// Decimal points and signs are rejected: the POS has no sub-pound tender.
 pub fn parse_amount(input: &str) -> Option<Money> {
-    let trimmed = input.trim();
+    let normalized = crate::domain::text::normalize_digits(input);
+    let trimmed = normalized.trim();
     if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.starts_with('+') {
         return None;
     }

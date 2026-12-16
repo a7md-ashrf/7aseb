@@ -190,7 +190,7 @@ pub fn InventoryPage() -> Element {
         };
         let reason = adjust_reason.read().trim().to_string();
         let raw = adjust_value.read().trim().to_string();
-        let parsed = raw.parse::<i64>();
+        let parsed: Result<i64, ()> = crate::domain::text::parse_user_int(&raw).ok_or(());
         let positive_purchase = *adjust_mode.read() == AdjustMode::Delta
             && parsed.as_ref().map(|value| *value > 0).unwrap_or(false);
         if reason.is_empty() && !positive_purchase {

@@ -1120,6 +1120,7 @@ fn CartRow(line: CartLine, symbol: String, on_change: EventHandler<(i64, i64)>) 
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let product_id = line.product_id;
     let quantity = line.quantity;
+    let stock_available = line.stock_available;
     let line_total = line
         .unit_price_minor
         .checked_mul(line.quantity)
@@ -1140,7 +1141,20 @@ fn CartRow(line: CartLine, symbol: String, on_change: EventHandler<(i64, i64)>) 
                     onclick: move |_| on_change.call((product_id, quantity.saturating_sub(1))),
                     Icon { name: "minus", size: 14 }
                 }
-                span { class: "qty-value", dir: "ltr", "{quantity}" }
+                input {
+                    class: "qty-input",
+                    r#type: "text",
+                    inputmode: "numeric",
+                    lang: "en",
+                    dir: "ltr",
+                    value: "{quantity}",
+                    onchange: move |event| {
+                        if let Some(value) = crate::domain::text::parse_user_int(&event.value()) {
+                            let clamped = value.clamp(1, stock_available.max(1));
+                            on_change.call((product_id, clamped));
+                        }
+                    },
+                }
                 button {
                     class: "qty-btn",
                     r#type: "button",

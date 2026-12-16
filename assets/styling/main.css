@@ -708,6 +708,13 @@ textarea {
   resize: vertical;
 }
 
+input[inputmode="numeric"],
+input[type="number"] {
+  direction: ltr;
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+}
+
 input:hover,
 select:hover,
 textarea:hover {
@@ -818,6 +825,16 @@ textarea::placeholder {
 
 .form-card {
   padding: 20px;
+}
+
+.compact-form-card {
+  width: 100%;
+  max-width: 540px;
+  margin-inline: auto;
+}
+
+.compact-form-card .card {
+  padding: 16px 18px;
 }
 
 .form-actions {

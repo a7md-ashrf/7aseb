@@ -99,10 +99,7 @@ fn parse_non_negative_int(value: &str) -> Result<i64, String> {
     if value.trim().is_empty() {
         return Ok(0);
     }
-    value
-        .trim()
-        .parse::<i64>()
-        .ok()
+    crate::domain::text::parse_user_int(value)
         .filter(|value| *value >= 0)
         .ok_or_else(|| "error.negative_value".to_string())
 }

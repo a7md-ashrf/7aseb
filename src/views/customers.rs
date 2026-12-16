@@ -67,42 +67,44 @@ pub fn CustomersPage() -> Element {
                 subtitle: Some(tr("debt_outstanding")),
             }
             SectionCard { title: tr("debt_customers").to_string(),
-                div { class: "form-grid",
-                    label { class: "field",
-                        span { "{tr(\"search\")}" }
-                        input {
-                            r#type: "text",
-                            value: "{query}",
-                            oninput: move |event| query.set(event.value()),
-                            onkeydown: move |event: KeyboardEvent| {
-                                if event.key() == Key::Enter {
-                                    applied.set(query.read().clone());
-                                }
-                            },
+                div { class: "stack",
+                    div { class: "row gap-sm", style: "align-items: flex-end",
+                        label { class: "field grow",
+                            span { "{tr(\"search\")}" }
+                            input {
+                                r#type: "text",
+                                value: "{query}",
+                                oninput: move |event| query.set(event.value()),
+                                onkeydown: move |event: KeyboardEvent| {
+                                    if event.key() == Key::Enter {
+                                        applied.set(query.read().clone());
+                                    }
+                                },
+                            }
+                        }
+                        button {
+                            class: "btn btn-secondary",
+                            r#type: "button",
+                            onclick: move |_| applied.set(query.read().clone()),
+                            "{tr(\"search\")}"
                         }
                     }
-                    label { class: "field",
-                        span { "{tr(\"new_customer\")}" }
-                        input {
-                            r#type: "text",
-                            placeholder: "{tr(\"customer\")}",
-                            value: "{new_name}",
-                            oninput: move |event| new_name.set(event.value()),
+                    div { class: "row gap-sm", style: "align-items: flex-end",
+                        label { class: "field grow",
+                            span { "{tr(\"new_customer\")}" }
+                            input {
+                                r#type: "text",
+                                placeholder: "{tr(\"customer\")}",
+                                value: "{new_name}",
+                                oninput: move |event| new_name.set(event.value()),
+                            }
                         }
-                    }
-                }
-                div { class: "row gap-sm", style: "margin-top: 12px",
-                    button {
-                        class: "btn btn-secondary",
-                        r#type: "button",
-                        onclick: move |_| applied.set(query.read().clone()),
-                        "{tr(\"search\")}"
-                    }
-                    button {
-                        class: "btn btn-primary",
-                        r#type: "button",
-                        onclick: move |_| create(),
-                        "{tr(\"new_customer\")}"
+                        button {
+                            class: "btn btn-primary",
+                            r#type: "button",
+                            onclick: move |_| create(),
+                            "{tr(\"new_customer\")}"
+                        }
                     }
                 }
                 FieldError { message: error.read().clone() }
