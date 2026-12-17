@@ -6,7 +6,8 @@ use crate::domain::sale::{PaymentMethod, PricedLine, Sale, SaleDetail, SaleItem,
 const SALE_COLUMNS: &str = "s.id, s.receipt_no, s.shift_id, s.cashier_id, u.display_name,
     s.subtotal_minor, s.discount_total_minor, s.tax_total_minor, s.total_minor,
     s.payment_method, s.cash_received_minor, s.change_minor, s.status,
-    s.return_window_days, s.return_deadline_at, s.tax_rate_bps, s.tax_inclusive, s.created_at";
+    s.return_window_days, s.return_deadline_at, s.tax_rate_bps, s.tax_inclusive, s.created_at,
+    s.offer_discount_minor, s.offer_note, s.offered_by_user_id";
 
 fn map_sale(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sale> {
     Ok(Sale {
@@ -37,13 +38,16 @@ fn map_sale(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sale> {
         tax_rate_bps: row.get(15)?,
         tax_inclusive: row.get::<_, i64>(16)? == 1,
         created_at: row.get(17)?,
+        offer_discount_minor: row.get(18)?,
+        offer_note: row.get(19)?,
+        offered_by_user_id: row.get(20)?,
     })
 }
 
 const ITEM_COLUMNS: &str =
     "id, sale_id, original_product_id, product_id, name_snapshot, sku_snapshot,
     unit_snapshot, unit_price_minor, discount_minor, quantity, tax_minor, final_amount_minor,
-    cost_snapshot_minor, refunded_quantity, refunded_amount_minor";
+    cost_snapshot_minor, refunded_quantity, refunded_amount_minor, offer_allocated_minor";
 
 fn map_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<SaleItem> {
     Ok(SaleItem {
@@ -62,6 +66,7 @@ fn map_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<SaleItem> {
         cost_snapshot_minor: row.get(12)?,
         refunded_quantity: row.get(13)?,
         refunded_amount_minor: row.get(14)?,
+        offer_allocated_minor: row.get(15)?,
     })
 }
 
@@ -81,6 +86,9 @@ pub struct SaleInsert<'a> {
     pub tax_rate_bps: i64,
     pub tax_inclusive: bool,
     pub created_at: i64,
+    pub offer_discount_minor: i64,
+    pub offer_note: Option<&'a str>,
+    pub offered_by_user_id: Option<i64>,
 }
 
 pub fn insert(conn: &Connection, sale: &SaleInsert<'_>) -> AppResult<i64> {
@@ -88,8 +96,10 @@ pub fn insert(conn: &Connection, sale: &SaleInsert<'_>) -> AppResult<i64> {
         "INSERT INTO sales(
             receipt_no, shift_id, cashier_id, subtotal_minor, discount_total_minor,
             tax_total_minor, total_minor, payment_method, cash_received_minor, change_minor,
-            status, return_window_days, return_deadline_at, tax_rate_bps, tax_inclusive, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'completed', ?11, ?12, ?13, ?14, ?15)",
+            status, return_window_days, return_deadline_at, tax_rate_bps, tax_inclusive, created_at,
+            offer_discount_minor, offer_note, offered_by_user_id
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'completed', ?11, ?12, ?13, ?14, ?15,
+                   ?16, ?17, ?18)",
         params![
             sale.receipt_no,
             sale.shift_id,
@@ -106,19 +116,27 @@ pub fn insert(conn: &Connection, sale: &SaleInsert<'_>) -> AppResult<i64> {
             sale.tax_rate_bps,
             if sale.tax_inclusive { 1 } else { 0 },
             sale.created_at,
+            sale.offer_discount_minor,
+            sale.offer_note,
+            sale.offered_by_user_id,
         ],
     )
     .map_err(AppError::from)?;
     Ok(conn.last_insert_rowid())
 }
 
-pub fn insert_item(conn: &Connection, sale_id: i64, line: &PricedLine) -> AppResult<i64> {
+pub fn insert_item(
+    conn: &Connection,
+    sale_id: i64,
+    line: &PricedLine,
+    offer_allocated_minor: i64,
+) -> AppResult<i64> {
     conn.execute(
         "INSERT INTO sale_items(
             sale_id, original_product_id, product_id, name_snapshot, sku_snapshot, unit_snapshot,
             unit_price_minor, discount_minor, quantity, tax_minor, final_amount_minor,
-            cost_snapshot_minor, refunded_quantity, refunded_amount_minor
-         ) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 0)",
+            cost_snapshot_minor, refunded_quantity, refunded_amount_minor, offer_allocated_minor
+         ) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 0, ?12)",
         params![
             sale_id,
             line.product_id,
@@ -131,6 +149,7 @@ pub fn insert_item(conn: &Connection, sale_id: i64, line: &PricedLine) -> AppRes
             line.tax_minor,
             line.final_amount_minor,
             line.cost_minor,
+            offer_allocated_minor,
         ],
     )
     .map_err(AppError::from)?;
@@ -270,7 +289,7 @@ pub fn apply_refund(
             "UPDATE sale_items SET refunded_quantity = refunded_quantity + ?1,
              refunded_amount_minor = refunded_amount_minor + ?2
              WHERE id = ?3 AND refunded_quantity + ?1 <= quantity
-               AND refunded_amount_minor + ?2 <= final_amount_minor",
+               AND refunded_amount_minor + ?2 <= final_amount_minor - offer_allocated_minor",
             params![quantity, amount_minor, sale_item_id],
         )
         .map_err(AppError::from)?;
@@ -329,8 +348,8 @@ pub fn net_totals(
         None => ("", vec![from.into(), to.into()]),
     };
     let sql = format!(
-        "SELECT si.final_amount_minor, si.refunded_amount_minor, si.tax_minor,
-                si.quantity, si.refunded_quantity
+        "SELECT si.final_amount_minor, si.refunded_amount_minor, si.offer_allocated_minor,
+                si.tax_minor, si.quantity, si.refunded_quantity
          FROM sale_items si JOIN sales s ON s.id = si.sale_id
          WHERE s.created_at >= ?1 AND s.created_at < ?2{cashier_clause}"
     );
@@ -343,6 +362,7 @@ pub fn net_totals(
                 row.get::<_, i64>(2)?,
                 row.get::<_, i64>(3)?,
                 row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
             ))
         })
         .map_err(AppError::from)?;
@@ -350,10 +370,10 @@ pub fn net_totals(
     let mut net: i128 = 0;
     let mut net_tax: i128 = 0;
     for row in rows {
-        let (final_amount, refunded_amount, tax, quantity, refunded_quantity) =
+        let (final_amount, refunded_amount, offer, tax, quantity, refunded_quantity) =
             row.map_err(AppError::from)?;
         net = net
-            .checked_add(final_amount as i128 - refunded_amount as i128)
+            .checked_add(final_amount as i128 - refunded_amount as i128 - offer as i128)
             .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
         if refunded_quantity < quantity && quantity > 0 {
             let kept = quantity as i128 - refunded_quantity as i128;
@@ -387,8 +407,8 @@ pub fn profit_range(
         None => ("", vec![from.into(), to.into()]),
     };
     let sql = format!(
-        "SELECT si.final_amount_minor, si.refunded_amount_minor, si.tax_minor,
-                si.quantity, si.refunded_quantity, si.cost_snapshot_minor,
+        "SELECT si.final_amount_minor, si.refunded_amount_minor, si.offer_allocated_minor,
+                si.tax_minor, si.quantity, si.refunded_quantity, si.cost_snapshot_minor,
                 (SELECT COALESCE(SUM(ri.quantity), 0) FROM return_items ri
                  WHERE ri.sale_item_id = si.id AND ri.disposition <> 'sellable')
          FROM sale_items si JOIN sales s ON s.id = si.sale_id
@@ -405,14 +425,23 @@ pub fn profit_range(
                 row.get::<_, i64>(4)?,
                 row.get::<_, i64>(5)?,
                 row.get::<_, i64>(6)?,
+                row.get::<_, i64>(7)?,
             ))
         })
         .map_err(AppError::from)?;
 
     let mut profit: i128 = 0;
     for row in rows {
-        let (final_amount, refunded_amount, tax, quantity, refunded_quantity, cost, non_sellable) =
-            row.map_err(AppError::from)?;
+        let (
+            final_amount,
+            refunded_amount,
+            offer,
+            tax,
+            quantity,
+            refunded_quantity,
+            cost,
+            non_sellable,
+        ) = row.map_err(AppError::from)?;
         let mut contribution: i128 = 0;
         if refunded_quantity < quantity {
             let kept = quantity as i128 - refunded_quantity as i128;
@@ -425,7 +454,7 @@ pub fn profit_range(
             } else {
                 0
             };
-            contribution = (final_amount as i128 - refunded_amount as i128)
+            contribution = (final_amount as i128 - refunded_amount as i128 - offer as i128)
                 .checked_sub(kept_tax)
                 .and_then(|value| {
                     kept.checked_mul(cost as i128)

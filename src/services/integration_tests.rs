@@ -90,6 +90,8 @@ fn checkout_cash(
             cart: cart_for(product, quantity),
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(received),
+            offer_discount_minor: 0,
+            offer_note: None,
             credit: None,
         },
     )
@@ -567,6 +569,8 @@ fn customer_merge_moves_debts_without_touching_the_ledger() {
             cart: cart_for(&product, 2),
             payment_method: PaymentMethod::Credit,
             cash_received_minor: None,
+            offer_discount_minor: 0,
+            offer_note: None,
             credit: Some(crate::domain::sale::CreditSaleRequest {
                 customer_id: Some(first.id),
                 system_user_id: None,
@@ -679,6 +683,8 @@ fn credit_sale_deposit_installments_and_returns_reconcile() {
             cart: cart_for(&product, 4),
             payment_method: PaymentMethod::Credit,
             cash_received_minor: None,
+            offer_discount_minor: 0,
+            offer_note: None,
             credit: Some(credit),
         },
     )
@@ -875,6 +881,8 @@ fn insufficient_stock_rolls_back_the_whole_sale() {
             cart: cart_for(&product, 2),
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(5_000),
+            offer_discount_minor: 0,
+            offer_note: None,
             credit: None,
         },
     )
@@ -1192,6 +1200,9 @@ fn report_totals_filter_by_cashier_id_and_use_sql_totals() {
                 tax_rate_bps: 0,
                 tax_inclusive: false,
                 created_at: now,
+                offer_discount_minor: 0,
+                offer_note: None,
+                offered_by_user_id: None,
             },
         )
         .unwrap();
@@ -1210,6 +1221,7 @@ fn report_totals_filter_by_cashier_id_and_use_sql_totals() {
                 final_amount_minor: total,
                 cost_minor: cost,
             },
+            0,
         )
         .unwrap();
         sale_id
@@ -1574,6 +1586,8 @@ fn duplicate_cart_lines_are_coalesced_before_stock_check() {
             cart: cart.clone(),
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(5_000),
+            offer_discount_minor: 0,
+            offer_note: None,
             credit: None,
         },
     )
@@ -1709,6 +1723,8 @@ fn numeric_overflow_rolls_back_checkout_and_stock_adjustment() {
             cart: cart_for(&product, 2),
             payment_method: PaymentMethod::Cash,
             cash_received_minor: Some(i64::MAX),
+            offer_discount_minor: 0,
+            offer_note: None,
             credit: None,
         },
     )

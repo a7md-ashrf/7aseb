@@ -396,6 +396,18 @@ fn SaleDetailView(detail: SaleDetail, symbol: String) -> Element {
                             "{crate::domain::money::format_minor(sale.discount_total_minor)}"
                         }
                     }
+                    if sale.offer_discount_minor > 0 {
+                        div {
+                            span { "{tr(\"offer_discount\")}" }
+                            strong { dir: "ltr", "-{crate::domain::money::format_minor(sale.offer_discount_minor)}" }
+                        }
+                    }
+                    if let Some(note) = &sale.offer_note {
+                        div {
+                            span { "{tr(\"note\")}" }
+                            strong { "{note}" }
+                        }
+                    }
                     div {
                         span { "{tr(\"tax\")}" }
                         strong { dir: "ltr", "{crate::domain::money::format_minor(sale.tax_total_minor)}" }

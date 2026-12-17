@@ -63,6 +63,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0014_drop_treasury_projection",
         include_str!("migrations/0014_drop_treasury_projection.sql"),
     ),
+    (
+        "0015_sale_offer_discounts",
+        include_str!("migrations/0015_sale_offer_discounts.sql"),
+    ),
 ];
 
 /// Thread-safe handle to the single local SQLite connection.
@@ -409,7 +413,7 @@ fn migrate(conn: &Connection) -> AppResult<()> {
 /// restored/legacy database may contain old inconsistencies that should be
 /// surfaced and repaired, not made invisible.
 pub fn check_app_invariants(conn: &Connection) -> AppResult<Vec<String>> {
-    let checks: [(&str, &str); 20] = [
+    let checks: [(&str, &str); 21] = [
         (
             "refund_exceeds_sale_line",
             "SELECT COUNT(*) FROM sale_items
@@ -441,9 +445,16 @@ pub fn check_app_invariants(conn: &Connection) -> AppResult<Vec<String>> {
              COALESCE((SELECT SUM(refund_amount_minor) FROM return_items ri WHERE ri.return_id = r.id), 0)",
         ),
         (
+            "sale_offer_allocation_mismatch",
+            "SELECT COUNT(*) FROM sales s WHERE s.offer_discount_minor <>
+             COALESCE((SELECT SUM(offer_allocated_minor) FROM sale_items si
+                       WHERE si.sale_id = s.id), 0)",
+        ),
+        (
             "sale_total_mismatch",
             "SELECT COUNT(*) FROM sales s WHERE s.total_minor <>
-             COALESCE((SELECT SUM(final_amount_minor) FROM sale_items si WHERE si.sale_id = s.id), 0)",
+             COALESCE((SELECT SUM(final_amount_minor) FROM sale_items si WHERE si.sale_id = s.id), 0)
+             - s.offer_discount_minor",
         ),
         (
             "open_shift_with_end_time",

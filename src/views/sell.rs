@@ -95,6 +95,8 @@ pub fn SellPage() -> Element {
     let mut payment_method = use_signal(|| PaymentMethod::Cash);
     let mut cash_received = use_signal(String::new);
     let mut payment_error = use_signal(|| Option::<String>::None);
+    let mut offer_discount = use_signal(String::new);
+    let mut offer_note = use_signal(String::new);
     let mut notices = use_signal(Vec::<String>::new);
     let mut processing = use_signal(|| false);
     let mut credit_customer_id = use_signal(|| Option::<i64>::None);
@@ -171,6 +173,10 @@ pub fn SellPage() -> Element {
         .map(|amount| amount.minor())
         .unwrap_or(0);
     let credit_remaining_preview = priced.total_minor.saturating_sub(credit_deposit_preview);
+    let offer_preview = crate::domain::money::parse_amount(&offer_discount.read())
+        .map(|amount| amount.minor())
+        .unwrap_or(0);
+    let payable_preview = priced.total_minor.saturating_sub(offer_preview);
     let current_query = query.read().clone();
     let current_category = *category.read();
     let visible_results = match results() {
@@ -296,6 +302,8 @@ pub fn SellPage() -> Element {
         credit_cash_received.set(String::new());
         credit_due.set(String::new());
         credit_note.set(String::new());
+        offer_discount.set(String::new());
+        offer_note.set(String::new());
         payment_error.set(None);
         notices.set(Vec::new());
         show_payment.set(true);
@@ -322,7 +330,25 @@ pub fn SellPage() -> Element {
                 }
                 let method = *payment_method.read();
                 let settings_now = state.settings.read().clone();
-                let due_total = quote(&validation.cart, settings_now.tax_config()).total_minor;
+                let products_total = quote(&validation.cart, settings_now.tax_config()).total_minor;
+                let offer_minor = if offer_discount.read().trim().is_empty() {
+                    0
+                } else {
+                    match crate::domain::money::parse_amount(&offer_discount.read()) {
+                        Some(amount) => amount.minor(),
+                        None => {
+                            payment_error.set(Some(tr("error.invalid_amount").to_string()));
+                            return;
+                        }
+                    }
+                };
+                let due_total = match products_total.checked_sub(offer_minor) {
+                    Some(total) if total > 0 => total,
+                    _ => {
+                        payment_error.set(Some(tr("error.offer_exceeds_total").to_string()));
+                        return;
+                    }
+                };
                 let received = if method == PaymentMethod::Cash {
                     match crate::domain::money::parse_amount(&cash_received.read()) {
                         Some(amount) if amount.minor() >= due_total => Some(amount.minor()),
@@ -417,6 +443,15 @@ pub fn SellPage() -> Element {
                     payment_method: method,
                     cash_received_minor: received,
                     credit,
+                    offer_discount_minor: offer_minor,
+                    offer_note: {
+                        let note = offer_note.read().trim().to_string();
+                        if note.is_empty() {
+                            None
+                        } else {
+                            Some(note)
+                        }
+                    },
                 };
                 let result = checkout::checkout(&actor, &services().db, &request);
                 processing.set(false);
@@ -426,6 +461,8 @@ pub fn SellPage() -> Element {
                         state.ok("sale_completed");
                         show_payment.set(false);
                         notices.set(Vec::new());
+                        offer_discount.set(String::new());
+                        offer_note.set(String::new());
                         receipt.set(Some(detail));
                         credit_operation
                             .set(format!("credit-{}", crate::platform::clock::now_ms()));
@@ -496,6 +533,8 @@ pub fn SellPage() -> Element {
                             credit_cash_received.set(String::new());
                             credit_due.set(String::new());
                             credit_note.set(String::new());
+                            offer_discount.set(String::new());
+                            offer_note.set(String::new());
                             payment_method.set(PaymentMethod::Cash);
                             payment_error.set(None);
                         }
@@ -795,8 +834,29 @@ pub fn SellPage() -> Element {
                         div { class: "payment-total",
                             span { "{tr(\"total\")}" }
                             MoneyText {
-                                minor: priced.total_minor,
+                                minor: payable_preview,
                                 symbol: symbol.clone(),
+                            }
+                        }
+                        div { class: "form-grid",
+                            label { class: "field",
+                                span { "{tr(\"offer_discount\")}" }
+                                input {
+                                    r#type: "text",
+                                    inputmode: "numeric",
+                                    lang: "en",
+                                    dir: "ltr",
+                                    value: "{offer_discount}",
+                                    oninput: move |event| offer_discount.set(event.value()),
+                                }
+                            }
+                            label { class: "field",
+                                span { "{tr(\"note\")}" }
+                                input {
+                                    r#type: "text",
+                                    value: "{offer_note}",
+                                    oninput: move |event| offer_note.set(event.value()),
+                                }
                             }
                         }
                         div { class: "segmented",
@@ -835,8 +895,8 @@ pub fn SellPage() -> Element {
                                 button {
                                     class: "btn btn-secondary btn-sm",
                                     r#type: "button",
-                                    onclick: move |_| cash_received.set(crate::domain::money::format_minor(priced.total_minor)),
-                                    "{tr(\"amount\")}: {crate::domain::money::format_minor(priced.total_minor)}"
+                                    onclick: move |_| cash_received.set(crate::domain::money::format_minor(payable_preview)),
+                                    "{tr(\"amount\")}: {crate::domain::money::format_minor(payable_preview)}"
                                 }
                                 for denomination in [5000i64, 10000, 20000, 50000, 100000] {
                                     button {
@@ -852,7 +912,7 @@ pub fn SellPage() -> Element {
                                 let received = crate::domain::money::parse_amount(&cash_received.read())
                                     .map(|amount| amount.minor())
                                     .unwrap_or(0);
-                                let change = checkout::change_for(priced.total_minor, received);
+                                let change = checkout::change_for(payable_preview, received);
                                 rsx! {
                                     div { class: "change-row",
                                         span { "{tr(\"change_due\")}" }

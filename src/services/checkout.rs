@@ -185,14 +185,31 @@ pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<
         if priced.total_minor <= 0 {
             return Err(AppError::new("error.total_positive"));
         }
+        if request.offer_discount_minor < 0 {
+            return Err(AppError::new("error.invalid_amount"));
+        }
+        let offer_allocations =
+            crate::domain::sale::allocate_offer(&priced.lines, request.offer_discount_minor)?;
+        let payable_total = priced
+            .total_minor
+            .checked_sub(request.offer_discount_minor)
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
+        if payable_total <= 0 {
+            return Err(AppError::new("error.total_positive"));
+        }
+        let offer_note = request
+            .offer_note
+            .as_deref()
+            .map(str::trim)
+            .filter(|note| !note.is_empty());
 
         let (cash_received, change) = match request.payment_method {
             PaymentMethod::Cash => {
                 let received = request.cash_received_minor.unwrap_or(0);
-                if received < priced.total_minor {
+                if received < payable_total {
                     return Err(AppError::new("error.cash_insufficient"));
                 }
-                (Some(received), Some(received - priced.total_minor))
+                (Some(received), Some(received - payable_total))
             }
             PaymentMethod::Card => (None, None),
             PaymentMethod::Credit => {
@@ -215,7 +232,7 @@ pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<
                 subtotal_minor: priced.subtotal_minor,
                 discount_total_minor: priced.discount_total_minor,
                 tax_total_minor: priced.tax_total_minor,
-                total_minor: priced.total_minor,
+                total_minor: payable_total,
                 payment_method: request.payment_method,
                 cash_received_minor: cash_received,
                 change_minor: change,
@@ -228,13 +245,16 @@ pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<
                 },
                 tax_inclusive: settings.tax_inclusive,
                 created_at: now,
+                offer_discount_minor: request.offer_discount_minor,
+                offer_note,
+                offered_by_user_id: (request.offer_discount_minor > 0).then_some(actor.user_id),
             },
         )?;
 
         if request.payment_method != PaymentMethod::Credit {
             crate::data::treasury::post(
                 tx,
-                priced.total_minor,
+                payable_total,
                 crate::domain::treasury::TreasuryEntryType::Sale,
                 Some(shift_id),
                 Some(actor.user_id),
@@ -247,8 +267,10 @@ pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<
             )?;
         }
 
-        for (line, (product, quantity)) in priced.lines.iter().zip(checked.iter()) {
-            sales::insert_item(tx, sale_id, line)?;
+        for (index, (line, (product, quantity))) in
+            priced.lines.iter().zip(checked.iter()).enumerate()
+        {
+            sales::insert_item(tx, sale_id, line, offer_allocations[index])?;
             stock::write_movement(
                 tx,
                 product.id,
@@ -267,13 +289,7 @@ pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<
                 .credit
                 .as_ref()
                 .ok_or_else(|| AppError::new("error.debt_invalid"))?;
-            crate::services::debts::create_for_sale(
-                tx,
-                actor,
-                sale_id,
-                priced.total_minor,
-                credit,
-            )?;
+            crate::services::debts::create_for_sale(tx, actor, sale_id, payable_total, credit)?;
         }
 
         audit::log(
@@ -284,7 +300,10 @@ pub fn checkout(actor: &Actor, db: &Db, request: &CheckoutRequest) -> AppResult<
             Some(&sale_id.to_string()),
             Some(serde_json::json!({
                 "receipt_no": receipt_no,
-                "total_minor": priced.total_minor,
+                "total_minor": payable_total,
+                "products_total_minor": priced.total_minor,
+                "offer_discount_minor": request.offer_discount_minor,
+                "offer_note": offer_note,
                 "payment_method": request.payment_method.as_str(),
                 "items": priced.lines.len()
             })),

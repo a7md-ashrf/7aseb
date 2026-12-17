@@ -252,6 +252,58 @@ pub fn quote(cart: &Cart, tax: TaxConfig) -> Quote {
     }
 }
 
+/// Allocate a cart-level offer across lines by largest remainder, in whole EGP.
+pub fn allocate_offer(
+    lines: &[PricedLine],
+    offer_minor: i64,
+) -> Result<Vec<i64>, crate::domain::errors::AppError> {
+    use crate::domain::errors::AppError;
+    if offer_minor < 0 {
+        return Err(AppError::new("error.invalid_amount"));
+    }
+    let total = lines.iter().try_fold(0i128, |total, line| {
+        total.checked_add(line.final_amount_minor as i128)
+    });
+    let total = total.ok_or_else(|| AppError::new("error.numeric_overflow"))?;
+    if offer_minor as i128 > total {
+        return Err(AppError::new("error.offer_exceeds_total"));
+    }
+    if offer_minor == 0 || lines.is_empty() {
+        return Ok(vec![0; lines.len()]);
+    }
+    let mut allocations = Vec::with_capacity(lines.len());
+    let mut remainders = Vec::with_capacity(lines.len());
+    let mut allocated = 0i128;
+    for (index, line) in lines.iter().enumerate() {
+        let numerator = (offer_minor as i128)
+            .checked_mul(line.final_amount_minor as i128)
+            .ok_or_else(|| AppError::new("error.numeric_overflow"))?;
+        let floor = numerator / total;
+        let remainder = numerator % total;
+        allocations.push(floor);
+        allocated += floor;
+        remainders.push((index, remainder));
+    }
+    remainders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut remaining = offer_minor as i128 - allocated;
+    let mut position = 0usize;
+    while remaining > 0 {
+        let index = remainders[position % remainders.len()].0;
+        if allocations[index] < lines[index].final_amount_minor as i128 {
+            allocations[index] += 1;
+            remaining -= 1;
+        }
+        position += 1;
+        if position > remainders.len() * 2 && remaining > 0 {
+            return Err(AppError::new("error.numeric_overflow"));
+        }
+    }
+    allocations
+        .into_iter()
+        .map(|value| i64::try_from(value).map_err(|_| AppError::new("error.numeric_overflow")))
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PaymentMethod {
     Cash,
@@ -326,6 +378,9 @@ pub struct Sale {
     pub discount_total_minor: i64,
     pub tax_total_minor: i64,
     pub total_minor: i64,
+    pub offer_discount_minor: i64,
+    pub offer_note: Option<String>,
+    pub offered_by_user_id: Option<i64>,
     pub payment_method: PaymentMethod,
     pub cash_received_minor: Option<i64>,
     pub change_minor: Option<i64>,
@@ -360,6 +415,7 @@ pub struct SaleItem {
     pub quantity: i64,
     pub tax_minor: i64,
     pub final_amount_minor: i64,
+    pub offer_allocated_minor: i64,
     pub cost_snapshot_minor: i64,
     pub refunded_quantity: i64,
     pub refunded_amount_minor: i64,
@@ -371,7 +427,7 @@ impl SaleItem {
     }
 
     pub fn remaining_amount_minor(&self) -> i64 {
-        (self.final_amount_minor - self.refunded_amount_minor).max(0)
+        (self.final_amount_minor - self.offer_allocated_minor - self.refunded_amount_minor).max(0)
     }
 }
 
@@ -402,6 +458,8 @@ pub struct CheckoutRequest {
     pub payment_method: PaymentMethod,
     pub cash_received_minor: Option<i64>,
     pub credit: Option<CreditSaleRequest>,
+    pub offer_discount_minor: i64,
+    pub offer_note: Option<String>,
 }
 
 #[cfg(test)]

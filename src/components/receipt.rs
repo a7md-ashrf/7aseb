@@ -147,6 +147,15 @@ fn SaleReceipt(detail: SaleDetail, settings: crate::domain::settings::Settings) 
                     }
                 }
             }
+            if sale.offer_discount_minor > 0 {
+                div {
+                    span { "{t(\"offer_discount\")}" }
+                    MoneyText {
+                        minor: -sale.offer_discount_minor,
+                        symbol: settings.currency_symbol.clone(),
+                    }
+                }
+            }
             if sale.tax_total_minor > 0 {
                 div {
                     span {
