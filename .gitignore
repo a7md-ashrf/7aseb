@@ -13,6 +13,7 @@ windows
 .agents
 .opencode
 
+
 # Local SQLite database, WAL/SHM sidecars and runtime data
 *.sqlite3
 *.sqlite3-wal
