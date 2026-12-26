@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 
 use crate::app::AppState;
 use crate::components::ui::{
-    Badge, EmptyState, FieldError, Icon, MoneyText, PageHeader, SectionCard, Spinner, StatCard,
+    Badge, ConfirmDialog, EmptyState, PageHeader, SectionCard, Spinner, StatCard,
 };
 use crate::domain::shift::ShiftSummary;
 use crate::i18n::Language;
@@ -30,7 +30,6 @@ pub fn ShiftPage() -> Element {
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let symbol = state.settings.read().currency_symbol.clone();
-    let cash_drawer = state.settings.read().cash_drawer_enabled;
 
     let mut summary = use_resource(move || async move {
         let db = services().db.clone();
@@ -64,62 +63,19 @@ pub fn ShiftPage() -> Element {
         })
     });
 
-    let mut counted = use_signal(String::new);
-    let mut note = use_signal(String::new);
-    let mut error = use_signal(|| Option::<String>::None);
     let mut show_close = use_signal(|| false);
-    let mut busy = use_signal(|| false);
 
     let current = summary();
-    let mut open_close = move || {
-        counted.set(String::new());
-        note.set(String::new());
-        error.set(None);
-        show_close.set(true);
-    };
+    let mut open_close = move || show_close.set(true);
 
     let mut confirm_close = move || {
-        if *busy.read() {
-            return;
-        }
-        let Some(actor) = state.actor() else {
-            error.set(Some(tr("login_required").to_string()));
-            return;
-        };
-        let counted_minor = if cash_drawer {
-            match crate::domain::money::parse_amount(&counted.read()) {
-                Some(amount) => Some(amount.minor()),
-                None => {
-                    error.set(Some(tr("error.invalid_amount").to_string()));
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-        busy.set(true);
-        let note_value = note.read().trim().to_string();
-        let result = shifts::close_current(
-            &services().db,
-            &actor,
-            counted_minor,
-            if note_value.is_empty() {
-                None
-            } else {
-                Some(note_value.as_str())
-            },
-        );
-        busy.set(false);
-        match result {
-            Ok(_) => {
-                show_close.set(false);
+        show_close.set(false);
+        match state.sign_out() {
+            Ok(()) => {
                 state.ok("shift_ended");
-                // The shift is already closed in the DB; only clear memory
-                // state so close_current_shift is not called a second time.
-                state.clear_session();
                 navigator.push(Route::Login {});
             }
-            Err(failure) => error.set(Some(tr(&failure.key).to_string())),
+            Err(failure) => state.fail_error(&failure),
         }
     };
 
@@ -165,7 +121,6 @@ pub fn ShiftPage() -> Element {
                     ShiftDetail {
                         summary: summary.clone(),
                         symbol: symbol.clone(),
-                        cash_drawer,
                         on_close: move |_| open_close(),
                     }
                 },
@@ -202,7 +157,6 @@ pub fn ShiftPage() -> Element {
                                                 th { "{tr(\"sales_count\")}" }
                                                 th { "{tr(\"sales_total\")}" }
                                                 th { "{tr(\"refunds\")}" }
-                                                th { "{tr(\"counted_cash\")}" }
                                                 th { "{tr(\"status\")}" }
                                             }
                                         }
@@ -211,7 +165,6 @@ pub fn ShiftPage() -> Element {
                                                 ShiftHistoryRow {
                                                     key: "{item.shift.id}",
                                                     summary: item.clone(),
-                                                    symbol: symbol.clone(),
                                                 }
                                             }
                                         }
@@ -225,84 +178,20 @@ pub fn ShiftPage() -> Element {
         }
 
         if *show_close.read() {
-            div {
-                class: "modal-backdrop",
-                role: "presentation",
-                onclick: move |_| show_close.set(false),
-                div {
-                    class: "modal",
-                    role: "dialog",
-                    aria_modal: "true",
-                    onclick: move |event| event.stop_propagation(),
-                    div { class: "modal-head",
-                        h2 { "{tr(\"end_shift\")}" }
-                        button {
-                            class: "icon-btn",
-                            r#type: "button",
-                            aria_label: "close",
-                            onclick: move |_| show_close.set(false),
-                            Icon { name: "x", size: 18 }
-                        }
-                    }
-                    div { class: "modal-body",
-                        p { class: "muted", "{tr(\"close_shift_confirm\")}" }
-                        if cash_drawer {
-                            label { class: "field",
-                                span { "{tr(\"counted_cash\")}" }
-                                input {
-                                    r#type: "text",
-                                    inputmode: "numeric",
-                                    dir: "ltr",
-                                    class: "amount-input",
-                                    value: "{counted}",
-                                    oninput: move |event| counted.set(event.value()),
-                                }
-                            }
-                        } else {
-                            p { class: "muted small", "{tr(\"shift_incomplete\")}" }
-                        }
-                        label { class: "field",
-                            span { "{tr(\"close_note\")} ({tr(\"optional\")})" }
-                            textarea {
-                                rows: 2,
-                                value: "{note}",
-                                oninput: move |event| note.set(event.value()),
-                            }
-                        }
-                        FieldError { message: error.read().clone() }
-                    }
-                    div { class: "modal-footer",
-                        button {
-                            class: "btn btn-ghost",
-                            r#type: "button",
-                            onclick: move |_| show_close.set(false),
-                            "{tr(\"cancel\")}"
-                        }
-                        button {
-                            class: "btn btn-danger",
-                            r#type: "button",
-                            disabled: *busy.read(),
-                            onclick: move |_| confirm_close(),
-                            if *busy.read() {
-                                "{tr(\"loading\")}"
-                            } else {
-                                "{tr(\"end_shift\")}"
-                            }
-                        }
-                    }
-                }
+            ConfirmDialog {
+                title: tr("end_shift").to_string(),
+                message: tr("close_shift_confirm").to_string(),
+                confirm_label: tr("end_shift").to_string(),
+                danger: true,
+                on_confirm: move |_| confirm_close(),
+                on_cancel: move |_| show_close.set(false),
             }
         }
     }
 }
 
 #[component]
-fn ShiftDetail(
-    summary: ShiftSummary,
-    symbol: String,
-    cash_drawer: bool,
-    on_close: EventHandler<()>,
-) -> Element {
+fn ShiftDetail(summary: ShiftSummary, symbol: String, on_close: EventHandler<()>) -> Element {
     let state = use_context::<AppState>();
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
@@ -399,19 +288,12 @@ fn ShiftDetail(
                     }
                 }
                 div { class: "cash-box",
-                    if let Some(counted) = summary.counted_cash_minor {
-                        span { class: "muted small", "{tr(\"counted_cash\")}" }
-                        MoneyText { minor: counted, symbol: symbol.clone() }
-                    }
                     button {
                         class: "btn btn-danger btn-block",
                         r#type: "button",
                         "data-testid": "end-shift-btn",
                         onclick: move |_| on_close.call(()),
                         "{tr(\"end_shift\")}"
-                    }
-                    if !cash_drawer {
-                        p { class: "muted small", "{tr(\"shift_incomplete\")}" }
                     }
                 }
             }
@@ -420,7 +302,7 @@ fn ShiftDetail(
 }
 
 #[component]
-fn ShiftHistoryRow(summary: ShiftSummary, symbol: String) -> Element {
+fn ShiftHistoryRow(summary: ShiftSummary) -> Element {
     let state = use_context::<AppState>();
     let lang = state.lang();
     let tr = move |key: &str| crate::i18n::t(lang, key);
@@ -442,13 +324,6 @@ fn ShiftHistoryRow(summary: ShiftSummary, symbol: String) -> Element {
             td { dir: "ltr", "{summary.sales_count}" }
             td { dir: "ltr", "{crate::domain::money::format_minor(summary.sales_gross_minor)}" }
             td { dir: "ltr", "{crate::domain::money::format_minor(summary.refunds_total_minor)}" }
-            td {
-                if let Some(counted) = summary.counted_cash_minor {
-                    span { dir: "ltr", "{crate::domain::money::format_minor(counted)}" }
-                } else {
-                    span { class: "muted", "{tr(\"skip_count\")}" }
-                }
-            }
             td {
                 if shift.is_open {
                     Badge {

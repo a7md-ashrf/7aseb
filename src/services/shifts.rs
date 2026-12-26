@@ -1,30 +1,8 @@
 use crate::data::db::Db;
-use crate::data::{shifts, users};
-use crate::domain::errors::{AppError, AppResult};
-use crate::domain::shift::{ShiftSummary, END_REASON_LOGOUT};
+use crate::data::shifts;
+use crate::domain::errors::AppResult;
+use crate::domain::shift::ShiftSummary;
 use crate::domain::user::Actor;
-
-pub fn close_current(
-    db: &Db,
-    actor: &Actor,
-    counted_cash_minor: Option<i64>,
-    note: Option<&str>,
-) -> AppResult<ShiftSummary> {
-    let shift_id = actor.require_shift()?;
-    let user = {
-        let conn = db.lock()?;
-        users::find_by_id(&conn, actor.user_id)?
-            .ok_or_else(|| AppError::new("error.user_missing"))?
-    };
-    crate::services::auth::close_current_shift(
-        db,
-        &user,
-        shift_id,
-        counted_cash_minor,
-        note,
-        END_REASON_LOGOUT,
-    )
-}
 
 pub fn summaries(
     db: &Db,

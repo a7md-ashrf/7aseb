@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::app::AppState;
-use crate::components::ui::{Icon, LanguageToggle, PosWatermark};
+use crate::components::ui::{ConfirmDialog, Icon, LanguageToggle, PosWatermark};
 use crate::routes::Route;
 
 const LOGO: Asset = asset!("/assets/7-logo.png");
@@ -39,6 +39,7 @@ pub fn Sidebar() -> Element {
     let tr = move |key: &str| crate::i18n::t(lang, key);
     let user = state.user();
     let is_admin = state.is_admin();
+    let mut show_end_shift = use_signal(|| false);
     let products_active = matches!(
         route,
         Route::Products {} | Route::ProductNew {} | Route::ProductEdit { .. }
@@ -217,8 +218,8 @@ pub fn Sidebar() -> Element {
                                 .as_ref()
                                 .and_then(|session| session.shift.as_ref())
                                 .is_some();
-                            if has_open_shift && state.settings.read().cash_drawer_enabled {
-                                navigator.push(Route::ShiftPage {});
+                            if has_open_shift {
+                                show_end_shift.set(true);
                             } else {
                                 match state.sign_out() {
                                     Ok(()) => {
@@ -231,6 +232,26 @@ pub fn Sidebar() -> Element {
                         Icon { name: "log-out", size: 16 }
                     }
                 }
+            }
+        }
+
+        if *show_end_shift.read() {
+            ConfirmDialog {
+                title: tr("end_shift").to_string(),
+                message: tr("close_shift_confirm").to_string(),
+                confirm_label: tr("end_shift").to_string(),
+                danger: true,
+                on_confirm: move |_| {
+                    show_end_shift.set(false);
+                    match state.sign_out() {
+                        Ok(()) => {
+                            state.ok("shift_ended");
+                            navigator.push(Route::Login {});
+                        }
+                        Err(error) => state.fail_error(&error),
+                    }
+                },
+                on_cancel: move |_| show_end_shift.set(false),
             }
         }
     }
