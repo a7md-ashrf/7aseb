@@ -3,6 +3,7 @@ name = "haseb"
 version = "0.1.0"
 authors = ["a7md-ashrf <ahmedashrafodi.4@gmail.com>"]
 edition = "2021"
+license-file = "LICENSE"
 
 [dependencies]
 dioxus = { version = "0.7.1", features = ["router"] }

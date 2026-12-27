@@ -1,0 +1,133 @@
+7aseb Source-Available Commercial Use License 1.0
+
+Copyright (c) 2026 a7md-ashrf. All rights reserved.
+
+1. Definitions
+
+"Author" means a7md-ashrf, the copyright holder of the Software.
+
+"Software" means all original source code, object code, documentation, text,
+images, logos, database schemas, data files, and other files in this
+repository and in the App.
+
+"App" means the 7aseb (also named haseb) point-of-sale application.
+
+"You" means the individual or single legal entity exercising rights under this
+License.
+
+"Commercial Use" means use of the Software by an individual or a single legal
+entity for its own personal or commercial business operations, including
+multiple branches and employees of that legal entity.
+
+"Modified Version" means any copy of the Software that has been changed,
+translated, extended, combined with other material, or otherwise altered.
+
+"Fork" means a copy of the Software, including a Modified Version, hosted in
+a public source-code repository as a fork of the original repository.
+
+"Sell" means to sell, rent, lease, license, sublicense, charge for, or
+otherwise monetize or transfer rights in the Software, a Fork, or a Modified
+Version to any third party.
+
+2. License Grant
+
+Subject to this License, the Author grants You a worldwide, non-exclusive,
+non-transferable, royalty-free license, perpetual for as long as You comply
+with this License, to:
+
+  a) download, inspect, and run the Software;
+
+  b) use the Software for Commercial Use, including running it on your own
+     devices and across multiple branches and employees of the same legal
+     entity;
+
+  c) make Modified Versions solely for your own permitted use or as part of a
+     Fork permitted by Section 4.
+
+3. Restrictions
+
+Unless the Author gives prior written permission, You must not:
+
+  a) Sell the Software, any Fork, or any Modified Version;
+
+  b) distribute, publish, share, upload, or make available the Software or any
+     Modified Version to any third party, except as expressly permitted for
+     Forks under Section 4;
+
+  c) offer the Software, any Fork, or any Modified Version as a hosted,
+     managed, subscription, or service-bureau offering to third parties;
+
+  d) use the Software, any Fork, or any Modified Version to create or
+     distribute a competing product for sale;
+
+  e) remove, obscure, or alter copyright, authorship, or license notices;
+
+  f) claim ownership of the Software or represent that You are the Author.
+
+4. Forking and Public Collaboration
+
+You may create, maintain, and publicly host a Fork, provided that You:
+
+  a) clearly identify Yourself (the individual or legal entity) as the owner and
+     maintainer of the Fork;
+
+  b) present the Fork as an unofficial fork and do not suggest that the Author
+     sponsors, endorses, supports, or is responsible for the Fork or its
+     modifications;
+
+  c) preserve all copyright and license notices and include a copy of this
+     License with the Fork;
+
+  d) do not Sell the Software, the Fork, or any Modified Version;
+
+  e) do not distribute or offer the Fork as a hosted or managed service to
+     third parties; and
+
+  f) remain solely responsible for the Fork, its modifications, its operation,
+     its security, and any claims arising from it.
+
+Forks and Modified Versions are owned and controlled by their respective fork
+owners. The Author has no obligation to review, support, maintain, or accept
+any Fork. The Author is not responsible or liable for any act, omission,
+modification, security issue, data loss, or damage caused by or arising from
+any Fork or Modified Version.
+
+The repository is public so developers may review it and submit pull requests.
+By submitting a pull request or other contribution, You grant the Author a
+perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to use,
+reproduce, modify, distribute, and sublicense Your contribution as part of the
+Software under this License.
+
+5. Term and Termination
+
+This License remains in effect for as long as You comply with it. It
+terminates automatically if You breach it. Upon termination, You must stop
+using the Software, delete all copies and Modified Versions in your possession
+or control, and remove any Fork from public hosting. Sections 3, 4, 5, 6, 7,
+8, and 9 survive termination.
+
+6. Third-Party Components
+
+This License applies only to the Author's original Software. Third-party
+libraries, components, and assets remain governed by their own licenses.
+
+7. No Warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND
+NONINFRINGEMENT. THE AUTHOR DOES NOT WARRANT THAT THE SOFTWARE WILL BE
+UNINTERRUPTED, ERROR-FREE, OR SUITABLE FOR ANY PARTICULAR PURPOSE. THIS
+DISCLAIMER INCLUDES ALL FORKS AND MODIFIED VERSIONS.
+
+8. Limitation of Liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE AUTHOR SHALL NOT BE LIABLE FOR
+ANY DIRECT, INDIRECT, SPECIAL, INCIDENTAL, CONSEQUENTIAL, OR BUSINESS
+LOSSES, INCLUDING LOST SALES, LOST DATA, OR LOST PROFITS, ARISING FROM USE
+OF OR INABILITY TO USE THE SOFTWARE, ANY FORK, OR ANY MODIFIED VERSION.
+
+9. Governing Law
+
+This License is governed by the laws of the Arab Republic of Egypt, and the
+courts of Egypt shall have jurisdiction over disputes, without prejudice to
+mandatory consumer or statutory rights.

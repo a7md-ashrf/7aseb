@@ -2,7 +2,7 @@
 
 Arabic-first, offline desktop point-of-sale application built with Dioxus 0.7 and SQLite. It includes product and stock management, cash/card/credit sales, customer receivables and installments, returns with per-line stock disposition, shifts, receipts, reports, users, backups, and audit history.
 
-Accounts have one of two roles. Admins manage users, catalog, settings, backups, diagnostics, and manual stock changes. Cashiers sell, process in-window returns, view reports, and may add stock only with a usage-limited authorization key issued by an admin; one use can record a multi-line stock-in. A unified POS treasury tracks cash, card, bank, and wallet funds, and restocks may be split across them or paid externally. Late returns require an admin. Money is displayed and entered in whole Egyptian pounds.
+Accounts have one of two roles. Admins manage users, catalog, settings, backups, diagnostics, and manual stock changes. Cashiers sell, process in-window returns, view reports, and may add stock only with a usage-limited authorization key issued by an admin; one use can record a multi-line stock-in. A unified POS treasury tracks one pooled balance; restocks are paid from that pool or marked as external cash. Late returns require an admin. Money is displayed and entered in whole Egyptian pounds.
 
 ## Prerequisites
 
@@ -61,6 +61,16 @@ By default, application data is stored in the OS application-data directory:
 - Linux: `~/.local/share/7aseb`
 
 The database, product images, logs, lock file, and default backups live there. Choose an external backup folder in Settings for protection against disk failure. Restoring a backup requires an application restart so migrations and startup integrity checks run against the restored database.
+
+## License
+
+This project is source-available under the [7aseb Source-Available Commercial Use License 1.0](LICENSE).
+
+- You may use it for your own business, including multiple branches and employees of the same legal entity.
+- You may make private modifications for your own permitted use.
+- You may create and host a Fork only if it clearly identifies its owner and is presented as an unofficial fork.
+- You may not sell the Software or any Fork, or offer a Fork as a hosted/managed service to third parties.
+- Forks and modified versions are the sole responsibility of their owners; the original author provides no warranty or liability for them.
 
 ## Architectural limits
 
